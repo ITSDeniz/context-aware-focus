@@ -1,0 +1,149 @@
+"""Unit tests for the FocusGuardWorker and Windows toast notifications."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+
+from focus_guard.config import Settings
+from focus_guard.db.models import ActivityLogCreate
+from focus_guard.db.repository import SQLiteActivityRepository
+from focus_guard.llm.ollama_client import DistractionVerdict
+from focus_guard.workers import guard_worker
+
+
+def _make_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        _env_file=None,
+        goal="Implement FocusGuard worker",
+        db_path=tmp_path / "focus_guard.db",
+        lookback_minutes=15,
+        ollama_guard_model="qwen2.5:3b",
+    )
+
+
+def test_guard_worker_skips_when_no_recent_activities(tmp_path: Path) -> None:
+    """Verify no LLM call or notification occurs when no recent logs exist."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+
+    llm_client = MagicMock()
+    notifier = MagicMock(return_value=True)
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=notifier)
+
+    result = worker.run_once(now=datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC))
+
+    assert result is None
+    llm_client.check_distraction.assert_not_called()
+    notifier.assert_not_called()
+
+
+def test_guard_worker_notifies_when_distracted(tmp_path: Path) -> None:
+    """Verify toast notification is triggered when Ollama reports distraction."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+    now = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now,
+            process_name="chrome.exe",
+            window_title="Reddit",
+            duration_seconds=15,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.check_distraction.return_value = DistractionVerdict(
+        is_distracted=True,
+        confidence=0.95,
+        reason="Browsing Reddit",
+        nudge_message="Close Reddit and get back to coding.",
+    )
+    notifier = MagicMock(return_value=True)
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=notifier)
+
+    verdict = worker.run_once(now=now)
+
+    assert verdict is not None
+    assert verdict.is_distracted is True
+    notifier.assert_called_once_with(
+        "FocusGuard Alert",
+        "Close Reddit and get back to coding.",
+    )
+
+
+def test_guard_worker_does_not_notify_when_focused(tmp_path: Path) -> None:
+    """Verify no toast notification is sent when the user is on track."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+    now = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now,
+            process_name="Code.exe",
+            window_title="guard_worker.py",
+            duration_seconds=15,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.check_distraction.return_value = DistractionVerdict(
+        is_distracted=False,
+        confidence=0.98,
+        reason="Editing Python source code.",
+        nudge_message="",
+    )
+    notifier = MagicMock(return_value=True)
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=notifier)
+
+    verdict = worker.run_once(now=now)
+
+    assert verdict is not None
+    assert verdict.is_distracted is False
+    notifier.assert_not_called()
+
+
+def test_guard_worker_handles_ollama_http_error(tmp_path: Path) -> None:
+    """Verify HTTP errors from Ollama are caught gracefully."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+    now = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now,
+            process_name="Code.exe",
+            window_title="guard_worker.py",
+            duration_seconds=15,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.check_distraction.side_effect = httpx.ConnectError("Connection refused")
+    notifier = MagicMock(return_value=True)
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=notifier)
+
+    assert worker.run_once(now=now) is None
+    notifier.assert_not_called()
+
+
+def test_send_toast_notification_uses_winotify(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify send_toast_notification invokes winotify Notification.show()."""
+    mock_instance = MagicMock()
+    mock_cls = MagicMock(return_value=mock_instance)
+    monkeypatch.setattr(guard_worker, "_Notification", mock_cls)
+
+    sent = guard_worker.send_toast_notification("FocusGuard Alert", "Stay focused!")
+
+    assert sent is True
+    mock_cls.assert_called_once_with(
+        app_id="FocusGuard",
+        title="FocusGuard Alert",
+        msg="Stay focused!",
+    )
+    mock_instance.show.assert_called_once()
