@@ -1,13 +1,13 @@
 """Unit tests for the Ollama REST API client using mocked HTTP transport."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
 from pydantic import ValidationError
 
-from focus_guard.db.models import ActivityLog
+from focus_guard.db.models import ActivityLog, AppUsageSummary, DailyActivitySummary
 from focus_guard.llm.ollama_client import OllamaClient
 
 
@@ -93,3 +93,36 @@ def test_check_distraction_http_error_raises() -> None:
             goal="Write Python unit tests",
             activities=_sample_activities(),
         )
+
+
+def test_generate_daily_autopsy_returns_markdown() -> None:
+    """Verify generate_daily_autopsy sends aggregated metrics and returns Markdown."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["model"] == "qwen2.5:7b"
+        assert "format" not in body
+        assert "Code.exe" in body["messages"][1]["content"]
+        return httpx.Response(
+            200,
+            json={"message": {"content": "## Executive Summary\nSolid deep work day."}},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    ollama = OllamaClient(base_url="http://localhost:11434", http_client=client)
+    summary = DailyActivitySummary(
+        report_date=date(2026, 12, 3),
+        total_tracked_seconds=3600,
+        app_breakdown=[AppUsageSummary(process_name="Code.exe", total_seconds=3600)],
+        longest_focus_block_seconds=3600,
+        longest_focus_process="Code.exe",
+        context_switch_count=0,
+    )
+
+    markdown = ollama.generate_daily_autopsy(
+        model="qwen2.5:7b",
+        goal="Finish Phase 4",
+        summary=summary,
+    )
+
+    assert "## Executive Summary" in markdown

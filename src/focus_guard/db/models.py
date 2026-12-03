@@ -1,6 +1,6 @@
 """Domain models and SQLite schema definitions for activity logging."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -31,3 +31,21 @@ class ActivityLog(ActivityLogCreate):
     """Persisted activity log record including its database identifier."""
 
     id: int
+
+
+class AppUsageSummary(BaseModel):
+    """Aggregated time spent in a single application."""
+
+    process_name: str
+    total_seconds: int = Field(ge=0)
+
+
+class DailyActivitySummary(BaseModel):
+    """Aggregated daily productivity metrics computed via SQL."""
+
+    report_date: date
+    total_tracked_seconds: int = Field(ge=0)
+    app_breakdown: list[AppUsageSummary] = Field(default_factory=list)
+    longest_focus_block_seconds: int = Field(default=0, ge=0)
+    longest_focus_process: str | None = None
+    context_switch_count: int = Field(default=0, ge=0)

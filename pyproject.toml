@@ -23,6 +23,8 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.4.0",
 ]
+[project.scripts]
+focus-guard = "focus_guard.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/focus_guard"]
