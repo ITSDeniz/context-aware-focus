@@ -2,10 +2,16 @@
 
 import sqlite3
 from abc import ABC, abstractmethod
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
-from focus_guard.db.models import ACTIVITY_LOGS_SCHEMA_SQL, ActivityLog, ActivityLogCreate
+from focus_guard.db.models import (
+    ACTIVITY_LOGS_SCHEMA_SQL,
+    ActivityLog,
+    ActivityLogCreate,
+    AppUsageSummary,
+    DailyActivitySummary,
+)
 
 
 class ActivityRepository(ABC):
@@ -22,6 +28,10 @@ class ActivityRepository(ABC):
     @abstractmethod
     def get_recent_activities(self, since: datetime) -> list[ActivityLog]:
         """Return activity logs recorded at or after the given UTC timestamp."""
+
+    @abstractmethod
+    def get_daily_summary(self, target_date: date) -> DailyActivitySummary:
+        """Compute aggregated daily activity metrics for the given UTC date."""
 
 
 class SQLiteActivityRepository(ActivityRepository):
@@ -95,3 +105,100 @@ class SQLiteActivityRepository(ActivityRepository):
             )
             for row in rows
         ]
+
+    def get_daily_summary(self, target_date: date) -> DailyActivitySummary:
+        """Aggregate per-app time, longest focus block, and context switches via SQL."""
+        day_start = datetime.combine(target_date, time.min, tzinfo=UTC)
+        day_end = day_start + timedelta(days=1)
+        start_iso = day_start.isoformat()
+        end_iso = day_end.isoformat()
+
+        with self._connect() as conn:
+            app_rows = conn.execute(
+                """
+                SELECT process_name, SUM(duration_seconds) AS total_seconds
+                FROM activity_logs
+                WHERE timestamp >= ? AND timestamp < ?
+                GROUP BY process_name
+                ORDER BY total_seconds DESC, process_name ASC
+                """,
+                (start_iso, end_iso),
+            ).fetchall()
+
+            switch_row = conn.execute(
+                """
+                WITH ordered AS (
+                    SELECT
+                        process_name,
+                        LAG(process_name) OVER (ORDER BY timestamp ASC, id ASC) AS prev_process
+                    FROM activity_logs
+                    WHERE timestamp >= ? AND timestamp < ?
+                )
+                SELECT COUNT(*) AS switch_count
+                FROM ordered
+                WHERE prev_process IS NOT NULL AND process_name != prev_process
+                """,
+                (start_iso, end_iso),
+            ).fetchone()
+
+            block_row = conn.execute(
+                """
+                WITH ordered AS (
+                    SELECT
+                        id,
+                        timestamp,
+                        process_name,
+                        duration_seconds,
+                        LAG(process_name) OVER (ORDER BY timestamp ASC, id ASC) AS prev_process
+                    FROM activity_logs
+                    WHERE timestamp >= ? AND timestamp < ?
+                ),
+                islands AS (
+                    SELECT
+                        timestamp,
+                        id,
+                        process_name,
+                        duration_seconds,
+                        SUM(
+                            CASE
+                                WHEN prev_process IS NULL OR process_name != prev_process THEN 1
+                                ELSE 0
+                            END
+                        ) OVER (ORDER BY timestamp ASC, id ASC) AS block_id
+                    FROM ordered
+                ),
+                blocks AS (
+                    SELECT
+                        process_name,
+                        SUM(duration_seconds) AS block_seconds
+                    FROM islands
+                    GROUP BY block_id, process_name
+                )
+                SELECT process_name, block_seconds
+                FROM blocks
+                ORDER BY block_seconds DESC, process_name ASC
+                LIMIT 1
+                """,
+                (start_iso, end_iso),
+            ).fetchone()
+
+        app_breakdown = [
+            AppUsageSummary(
+                process_name=str(row["process_name"]),
+                total_seconds=int(row["total_seconds"]),
+            )
+            for row in app_rows
+        ]
+        total_tracked_seconds = sum(item.total_seconds for item in app_breakdown)
+        context_switch_count = int(switch_row["switch_count"]) if switch_row else 0
+        longest_seconds = int(block_row["block_seconds"]) if block_row else 0
+        longest_process = str(block_row["process_name"]) if block_row else None
+
+        return DailyActivitySummary(
+            report_date=target_date,
+            total_tracked_seconds=total_tracked_seconds,
+            app_breakdown=app_breakdown,
+            longest_focus_block_seconds=longest_seconds,
+            longest_focus_process=longest_process,
+            context_switch_count=context_switch_count,
+        )

@@ -3,7 +3,7 @@
 import httpx
 from pydantic import BaseModel, Field
 
-from focus_guard.db.models import ActivityLog
+from focus_guard.db.models import ActivityLog, DailyActivitySummary
 
 GUARD_SYSTEM_PROMPT = """
 You are FocusGuard, a strict and context-aware productivity assistant.
@@ -17,6 +17,17 @@ Respond strictly with valid JSON matching this exact schema:
   "reason": "short objective explanation of what the user is doing vs their goal",
   "nudge_message": "brief, constructive 1-sentence reminder if distracted, else empty string"
 }
+""".strip()
+
+AUTOPSY_SYSTEM_PROMPT = """
+You are FocusGuard's analytical productivity coach.
+Given an aggregated daily summary of the user's computer activity and their focus goal,
+write a concise, insightful Markdown report with these exact sections:
+1. ## Executive Summary
+2. ## Application Breakdown & Focus Patterns
+3. ## Actionable Recommendations for Tomorrow
+
+Be objective, data-driven, and constructive. Do not invent metrics not present in the summary.
 """.strip()
 
 
@@ -39,6 +50,26 @@ def format_activity_logs(activities: list[ActivityLog]) -> str:
         )
         for entry in activities
     ]
+    return "\n".join(lines)
+
+
+def format_daily_summary(summary: DailyActivitySummary) -> str:
+    """Format aggregated daily SQL metrics into a structured prompt summary."""
+    total_minutes = round(summary.total_tracked_seconds / 60, 1)
+    longest_minutes = round(summary.longest_focus_block_seconds / 60, 1)
+    longest_app = summary.longest_focus_process or "N/A"
+
+    lines = [
+        f"Date: {summary.report_date.isoformat()}",
+        f"Total Tracked Time: {total_minutes} minutes ({summary.total_tracked_seconds}s)",
+        f"Longest Uninterrupted Focus Block: {longest_minutes} minutes ({longest_app})",
+        f"Context Switches: {summary.context_switch_count}",
+        "Time per Application:",
+    ]
+    for app in summary.app_breakdown:
+        app_minutes = round(app.total_seconds / 60, 1)
+        lines.append(f"- {app.process_name}: {app_minutes} minutes ({app.total_seconds}s)")
+
     return "\n".join(lines)
 
 
@@ -108,3 +139,23 @@ class OllamaClient:
             json_mode=True,
         )
         return DistractionVerdict.model_validate_json(raw_json)
+
+    def generate_daily_autopsy(
+        self,
+        model: str,
+        goal: str,
+        summary: DailyActivitySummary,
+    ) -> str:
+        """Generate a nightly Markdown productivity report from aggregated metrics."""
+        formatted_summary = format_daily_summary(summary)
+        user_prompt = (
+            f"Primary Focus Goal: {goal}\n\n"
+            f"Aggregated Daily Metrics:\n{formatted_summary}\n\n"
+            "Generate the nightly Markdown autopsy report."
+        )
+        return self._post_chat(
+            model=model,
+            system_prompt=AUTOPSY_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            json_mode=False,
+        )
