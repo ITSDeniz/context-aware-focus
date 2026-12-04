@@ -1,11 +1,12 @@
 """Application configuration loaded from environment variables and .env files."""
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -36,6 +37,22 @@ class Settings(BaseSettings):
         ge=1,
         le=300,
         description="Polling interval in seconds for active window capture.",
+    )
+    idle_threshold_seconds: int = Field(
+        default=60,
+        ge=0,
+        le=3600,
+        description="Skip logging when user input is idle for this many seconds (0 disables).",
+    )
+    ignored_processes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["1password.exe", "bitwarden.exe", "keepassxc.exe"],
+        description="Process names excluded from tracking and LLM prompts for privacy.",
+    )
+    retention_days: int = Field(
+        default=30,
+        ge=1,
+        le=3650,
+        description="Number of days to retain raw activity logs in SQLite.",
     )
     guard_interval_minutes: int = Field(
         default=5,
@@ -94,6 +111,20 @@ class Settings(BaseSettings):
         default="INFO",
         description="Application logging level.",
     )
+
+    @field_validator("ignored_processes", mode="before")
+    @classmethod
+    def _parse_ignored_processes(cls, value: object) -> list[str]:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    return [str(item).strip() for item in parsed if str(item).strip()]
+            return [item.strip() for item in stripped.split(",") if item.strip()]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        raise ValueError("ignored_processes must be a JSON array, CSV string, or list.")
 
     @property
     def telegram_enabled(self) -> bool:

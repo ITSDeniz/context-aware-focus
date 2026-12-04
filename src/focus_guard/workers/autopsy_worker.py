@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -58,7 +58,7 @@ class DailyAutopsyWorker:
 
     def run_once(self, target_date: date | None = None) -> Path | None:
         """Generate the daily Markdown autopsy report for `target_date`."""
-        report_date = target_date or datetime.now(UTC).date()
+        report_date = target_date or datetime.now().astimezone().date()
         summary = self._repository.get_daily_summary(report_date)
 
         if summary.total_tracked_seconds == 0:

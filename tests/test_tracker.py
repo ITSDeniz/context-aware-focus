@@ -95,3 +95,54 @@ def test_window_tracker_capture_once_persists_record(
     assert saved.id == 1
     assert saved.process_name == "WindowsTerminal.exe"
     assert saved.duration_seconds == 15
+
+
+def test_window_tracker_skips_when_idle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify capture_once skips logging when user is idle past threshold."""
+    monkeypatch.setattr(windows, "get_idle_seconds", lambda: 120.0)
+    monkeypatch.setattr(
+        windows,
+        "get_active_window",
+        lambda: (_ for _ in ()).throw(AssertionError("Should not inspect window while idle")),
+    )
+
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+    tracker = windows.WindowTracker(
+        repository=repo,
+        interval_seconds=15,
+        idle_threshold_seconds=60,
+    )
+
+    assert tracker.capture_once() is None
+
+
+def test_window_tracker_skips_ignored_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify privacy blocklist excludes matching processes case-insensitively."""
+    monkeypatch.setattr(windows, "get_idle_seconds", lambda: 5.0)
+    monkeypatch.setattr(
+        windows,
+        "get_active_window",
+        lambda: windows.ActiveWindowSnapshot(
+            process_name="KeePassXC.exe",
+            window_title="Personal Vault",
+            captured_at=windows.datetime.now(windows.UTC),
+        ),
+    )
+
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+    tracker = windows.WindowTracker(
+        repository=repo,
+        interval_seconds=15,
+        idle_threshold_seconds=60,
+        ignored_processes=["keepassxc.exe"],
+    )
+
+    assert tracker.capture_once() is None
