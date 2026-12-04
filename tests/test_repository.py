@@ -1,6 +1,6 @@
 """Unit tests for the SQLite activity repository."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 from focus_guard.db.models import ActivityLogCreate, FocusCheckCreate
@@ -169,3 +169,57 @@ def test_app_state_set_and_get(tmp_path: Path) -> None:
 
     repo.set_state("goal", "Ship Phase 7")
     assert repo.get_state("goal") == "Ship Phase 7"
+
+
+def test_get_daily_summary_respects_local_timezone(tmp_path: Path) -> None:
+    """Verify midnight boundaries follow the provided local timezone, not UTC."""
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+
+    cet = timezone(timedelta(hours=1))
+    # 2026-12-03 23:30 UTC is 2026-12-04 00:30 CET -> belongs to Dec 4 in CET
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=datetime(2026, 12, 3, 23, 30, 0, tzinfo=UTC),
+            process_name="Code.exe",
+            window_title="late_night.py",
+            duration_seconds=30,
+        )
+    )
+
+    dec_3 = repo.get_daily_summary(date(2026, 12, 3), tz=cet)
+    dec_4 = repo.get_daily_summary(date(2026, 12, 4), tz=cet)
+
+    assert dec_3.total_tracked_seconds == 0
+    assert dec_4.total_tracked_seconds == 30
+
+
+def test_prune_old_logs_deletes_expired_rows(tmp_path: Path) -> None:
+    """Verify prune_old_logs removes rows older than retention_days."""
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+
+    now = datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC)
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now - timedelta(days=40),
+            process_name="chrome.exe",
+            window_title="Old",
+            duration_seconds=15,
+        )
+    )
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now - timedelta(days=5),
+            process_name="Code.exe",
+            window_title="Recent",
+            duration_seconds=15,
+        )
+    )
+
+    deleted = repo.prune_old_logs(retention_days=30, now=now)
+
+    assert deleted == 1
+    remaining = repo.get_recent_activities(now - timedelta(days=60))
+    assert len(remaining) == 1
+    assert remaining[0].window_title == "Recent"

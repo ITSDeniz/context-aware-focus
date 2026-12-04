@@ -2,7 +2,7 @@
 
 import sqlite3
 from abc import ABC, abstractmethod
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 
 from focus_guard.db.models import (
@@ -32,8 +32,16 @@ class ActivityRepository(ABC):
         """Return activity logs recorded at or after the given UTC timestamp."""
 
     @abstractmethod
-    def get_daily_summary(self, target_date: date) -> DailyActivitySummary:
-        """Compute aggregated daily activity metrics for the given UTC date."""
+    def get_daily_summary(
+        self,
+        target_date: date,
+        tz: tzinfo | None = None,
+    ) -> DailyActivitySummary:
+        """Compute aggregated daily activity metrics for the given local date."""
+
+    @abstractmethod
+    def prune_old_logs(self, retention_days: int, now: datetime | None = None) -> int:
+        """Delete activity logs older than `retention_days` and return deleted row count."""
 
     @abstractmethod
     def log_focus_check(self, check: FocusCheckCreate) -> FocusCheckRecord:
@@ -124,12 +132,17 @@ class SQLiteActivityRepository(ActivityRepository):
             for row in rows
         ]
 
-    def get_daily_summary(self, target_date: date) -> DailyActivitySummary:
+    def get_daily_summary(
+        self,
+        target_date: date,
+        tz: tzinfo | None = None,
+    ) -> DailyActivitySummary:
         """Aggregate per-app time, longest focus block, and context switches via SQL."""
-        day_start = datetime.combine(target_date, time.min, tzinfo=UTC)
-        day_end = day_start + timedelta(days=1)
-        start_iso = day_start.isoformat()
-        end_iso = day_end.isoformat()
+        local_tz = tz or datetime.now().astimezone().tzinfo or UTC
+        local_start = datetime.combine(target_date, time.min, tzinfo=local_tz)
+        local_end = local_start + timedelta(days=1)
+        start_iso = local_start.astimezone(UTC).isoformat()
+        end_iso = local_end.astimezone(UTC).isoformat()
 
         with self._connect() as conn:
             app_rows = conn.execute(
@@ -220,6 +233,17 @@ class SQLiteActivityRepository(ActivityRepository):
             longest_focus_process=longest_process,
             context_switch_count=context_switch_count,
         )
+
+    def prune_old_logs(self, retention_days: int, now: datetime | None = None) -> int:
+        """Delete activity logs older than `retention_days` and return deleted count."""
+        reference = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+        cutoff_iso = (reference - timedelta(days=retention_days)).isoformat()
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM activity_logs WHERE timestamp < ?",
+                (cutoff_iso,),
+            )
+            return int(cursor.rowcount)
 
     def log_focus_check(self, check: FocusCheckCreate) -> FocusCheckRecord:
         """Insert a Focus Guard verdict into SQLite and return the stored record."""

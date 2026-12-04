@@ -87,6 +87,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     repository = SQLiteActivityRepository(settings.db_path)
     repository.initialize()
 
+    pruned = repository.prune_old_logs(settings.retention_days)
+    if pruned > 0:
+        logger.info(
+            "Pruned %d activity log(s) older than %d days.", pruned, settings.retention_days
+        )
+
     llm_client = OllamaClient(
         base_url=settings.ollama_base_url,
         timeout_seconds=settings.ollama_timeout_seconds,
@@ -94,6 +100,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     tracker = WindowTracker(
         repository=repository,
         interval_seconds=settings.tracker_interval_seconds,
+        idle_threshold_seconds=settings.idle_threshold_seconds,
+        ignored_processes=settings.ignored_processes,
     )
     guard_worker = FocusGuardWorker(
         settings=settings,

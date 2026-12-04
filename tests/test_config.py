@@ -47,3 +47,12 @@ def test_get_settings_returns_cached_instance() -> None:
     first = get_settings()
     second = get_settings()
     assert first is second
+
+
+def test_settings_parses_comma_separated_ignored_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify ignored_processes accepts comma-separated strings from env."""
+    monkeypatch.setenv("FOCUS_GUARD_IGNORED_PROCESSES", "keepassxc.exe, 1password.exe")
+    settings = Settings(_env_file=None)
+    assert settings.ignored_processes == ["keepassxc.exe", "1password.exe"]
