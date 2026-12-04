@@ -15,6 +15,24 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 
 CREATE INDEX IF NOT EXISTS idx_activity_logs_timestamp
 ON activity_logs (timestamp);
+
+CREATE TABLE IF NOT EXISTS focus_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    is_distracted INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    reason TEXT NOT NULL,
+    nudge_message TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_focus_checks_timestamp
+ON focus_checks (timestamp);
+
+CREATE TABLE IF NOT EXISTS app_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -29,6 +47,23 @@ class ActivityLogCreate(BaseModel):
 
 class ActivityLog(ActivityLogCreate):
     """Persisted activity log record including its database identifier."""
+
+    id: int
+
+
+class FocusCheckCreate(BaseModel):
+    """Payload required to persist a Focus Guard LLM verdict."""
+
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    goal: str = Field(min_length=1)
+    is_distracted: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    reason: str = Field(min_length=1)
+    nudge_message: str = Field(default="")
+
+
+class FocusCheckRecord(FocusCheckCreate):
+    """Persisted Focus Guard verdict record."""
 
     id: int
 

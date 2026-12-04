@@ -147,3 +147,41 @@ def test_send_toast_notification_uses_winotify(monkeypatch: pytest.MonkeyPatch) 
         msg="Stay focused!",
     )
     mock_instance.show.assert_called_once()
+
+
+def test_guard_worker_uses_dynamic_goal_and_persists_check(tmp_path: Path) -> None:
+    """Verify FocusGuardWorker reads persisted goal and stores each verdict."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+    repo.set_state("goal", "Dynamic goal from dashboard")
+
+    now = datetime(2026, 12, 3, 14, 0, 0, tzinfo=UTC)
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now,
+            process_name="Code.exe",
+            window_title="runtime.py",
+            duration_seconds=15,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.check_distraction.return_value = DistractionVerdict(
+        is_distracted=False,
+        confidence=0.91,
+        reason="Working on runtime controller.",
+        nudge_message="",
+    )
+    notifier = MagicMock(return_value=True)
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=notifier)
+
+    worker.run_once(now=now)
+
+    call_kwargs = llm_client.check_distraction.call_args.kwargs
+    assert call_kwargs["goal"] == "Dynamic goal from dashboard"
+
+    stored = repo.get_recent_focus_checks(limit=5)
+    assert len(stored) == 1
+    assert stored[0].goal == "Dynamic goal from dashboard"
+    assert stored[0].is_distracted is False

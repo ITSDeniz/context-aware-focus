@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from focus_guard.db.models import ActivityLogCreate
+from focus_guard.db.models import ActivityLogCreate, FocusCheckCreate
 from focus_guard.db.repository import SQLiteActivityRepository
 
 
@@ -121,3 +121,51 @@ def test_get_daily_summary_aggregates_apps_blocks_and_switches(tmp_path: Path) -
     assert summary.longest_focus_block_seconds == 45
     assert summary.longest_focus_process == "Code.exe"
     assert summary.context_switch_count == 2
+
+
+def test_log_and_get_recent_focus_checks(tmp_path: Path) -> None:
+    """Verify Focus Guard verdicts are persisted and returned newest first."""
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+
+    base = datetime(2026, 12, 3, 10, 0, 0, tzinfo=UTC)
+    repo.log_focus_check(
+        FocusCheckCreate(
+            timestamp=base,
+            goal="Write tests",
+            is_distracted=False,
+            confidence=0.9,
+            reason="Editing test files.",
+            nudge_message="",
+        )
+    )
+    repo.log_focus_check(
+        FocusCheckCreate(
+            timestamp=base + timedelta(minutes=5),
+            goal="Write tests",
+            is_distracted=True,
+            confidence=0.85,
+            reason="Watching YouTube.",
+            nudge_message="Return to pytest.",
+        )
+    )
+
+    checks = repo.get_recent_focus_checks(limit=10)
+
+    assert len(checks) == 2
+    assert checks[0].is_distracted is True
+    assert checks[0].nudge_message == "Return to pytest."
+    assert checks[1].is_distracted is False
+
+
+def test_app_state_set_and_get(tmp_path: Path) -> None:
+    """Verify key-value runtime state persists and updates cleanly."""
+    repo = SQLiteActivityRepository(tmp_path / "focus_guard.db")
+    repo.initialize()
+
+    assert repo.get_state("goal") is None
+    repo.set_state("goal", "Ship Phase 6")
+    assert repo.get_state("goal") == "Ship Phase 6"
+
+    repo.set_state("goal", "Ship Phase 7")
+    assert repo.get_state("goal") == "Ship Phase 7"
