@@ -1,4 +1,4 @@
-"""Repository abstraction and SQLite implementation for activity logs."""
+"""Repository abstraction and SQLite implementation for activity logs and app state."""
 
 import sqlite3
 from abc import ABC, abstractmethod
@@ -11,11 +11,13 @@ from focus_guard.db.models import (
     ActivityLogCreate,
     AppUsageSummary,
     DailyActivitySummary,
+    FocusCheckCreate,
+    FocusCheckRecord,
 )
 
 
 class ActivityRepository(ABC):
-    """Abstract storage interface for active window activity logs."""
+    """Abstract storage interface for activity logs, focus checks, and runtime state."""
 
     @abstractmethod
     def initialize(self) -> None:
@@ -32,6 +34,22 @@ class ActivityRepository(ABC):
     @abstractmethod
     def get_daily_summary(self, target_date: date) -> DailyActivitySummary:
         """Compute aggregated daily activity metrics for the given UTC date."""
+
+    @abstractmethod
+    def log_focus_check(self, check: FocusCheckCreate) -> FocusCheckRecord:
+        """Persist a Focus Guard LLM verdict and return the stored record."""
+
+    @abstractmethod
+    def get_recent_focus_checks(self, limit: int = 20) -> list[FocusCheckRecord]:
+        """Return the most recent Focus Guard verdicts, newest first."""
+
+    @abstractmethod
+    def get_state(self, key: str) -> str | None:
+        """Fetch a persisted runtime configuration value by key."""
+
+    @abstractmethod
+    def set_state(self, key: str, value: str) -> None:
+        """Persist or update a runtime configuration value by key."""
 
 
 class SQLiteActivityRepository(ActivityRepository):
@@ -202,3 +220,84 @@ class SQLiteActivityRepository(ActivityRepository):
             longest_focus_process=longest_process,
             context_switch_count=context_switch_count,
         )
+
+    def log_focus_check(self, check: FocusCheckCreate) -> FocusCheckRecord:
+        """Insert a Focus Guard verdict into SQLite and return the stored record."""
+        utc_timestamp = check.timestamp.astimezone(UTC).isoformat()
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO focus_checks (
+                    timestamp, goal, is_distracted, confidence, reason, nudge_message
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_timestamp,
+                    check.goal,
+                    int(check.is_distracted),
+                    check.confidence,
+                    check.reason,
+                    check.nudge_message,
+                ),
+            )
+            row_id = cursor.lastrowid
+            if row_id is None:
+                raise RuntimeError("SQLite insert did not return a row ID.")
+
+        return FocusCheckRecord(
+            id=row_id,
+            timestamp=check.timestamp.astimezone(UTC),
+            goal=check.goal,
+            is_distracted=check.is_distracted,
+            confidence=check.confidence,
+            reason=check.reason,
+            nudge_message=check.nudge_message,
+        )
+
+    def get_recent_focus_checks(self, limit: int = 20) -> list[FocusCheckRecord]:
+        """Return the most recent Focus Guard verdicts, ordered newest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, timestamp, goal, is_distracted, confidence, reason, nudge_message
+                FROM focus_checks
+                ORDER BY timestamp DESC, id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+        return [
+            FocusCheckRecord(
+                id=int(row["id"]),
+                timestamp=datetime.fromisoformat(row["timestamp"]).astimezone(UTC),
+                goal=str(row["goal"]),
+                is_distracted=bool(row["is_distracted"]),
+                confidence=float(row["confidence"]),
+                reason=str(row["reason"]),
+                nudge_message=str(row["nudge_message"]),
+            )
+            for row in rows
+        ]
+
+    def get_state(self, key: str) -> str | None:
+        """Fetch a persisted runtime configuration value by key."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_state WHERE key = ?",
+                (key,),
+            ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def set_state(self, key: str, value: str) -> None:
+        """Persist or update a runtime configuration value by key."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_state (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
+            )

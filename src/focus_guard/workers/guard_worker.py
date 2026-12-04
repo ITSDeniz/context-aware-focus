@@ -8,6 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from focus_guard.config import Settings
+from focus_guard.db.models import FocusCheckCreate
 from focus_guard.db.repository import ActivityRepository
 from focus_guard.llm.ollama_client import DistractionVerdict, OllamaClient
 
@@ -46,26 +47,40 @@ class FocusGuardWorker:
         self._notifier = notifier
 
     def run_once(self, now: datetime | None = None) -> DistractionVerdict | None:
-        """Inspect recent logs, query Ollama, and notify the user if distracted."""
+        """Inspect recent logs, query Ollama, persist the verdict, and notify if distracted."""
         current_time = now.astimezone(UTC) if now is not None else datetime.now(UTC)
         since = current_time - timedelta(minutes=self._settings.lookback_minutes)
         activities = self._repository.get_recent_activities(since=since)
 
         if not activities:
             logger.info(
-                "No recent activity logs found since %s; skipping check.", since.isoformat()
+                "No recent activity logs found since %s; skipping check.",
+                since.isoformat(),
             )
             return None
+
+        active_goal = self._repository.get_state("goal") or self._settings.goal
 
         try:
             verdict = self._llm_client.check_distraction(
                 model=self._settings.ollama_guard_model,
-                goal=self._settings.goal,
+                goal=active_goal,
                 activities=activities,
             )
         except (httpx.HTTPError, ValidationError, ValueError) as exc:
             logger.error("Focus Guard LLM check failed: %s", exc)
             return None
+
+        self._repository.log_focus_check(
+            FocusCheckCreate(
+                timestamp=current_time,
+                goal=active_goal,
+                is_distracted=verdict.is_distracted,
+                confidence=verdict.confidence,
+                reason=verdict.reason,
+                nudge_message=verdict.nudge_message,
+            )
+        )
 
         if verdict.is_distracted:
             nudge = verdict.nudge_message.strip() or verdict.reason
