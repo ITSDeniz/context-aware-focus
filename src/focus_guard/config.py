@@ -107,6 +107,17 @@ class Settings(BaseSettings):
         description="Optional Telegram chat ID for daily report delivery.",
     )
 
+    web_host: str = Field(
+        default="127.0.0.1",
+        description="Bind host for the local web dashboard API.",
+    )
+    web_port: int = Field(
+        default=8765,
+        ge=1024,
+        le=65535,
+        description="Bind port for the local web dashboard API.",
+    )
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
         default="INFO",
         description="Application logging level.",
