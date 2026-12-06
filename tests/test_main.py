@@ -1,22 +1,25 @@
-"""Unit tests for CLI argument parsing and scheduler job registration."""
+"""Unit tests for CLI argument parsing and runtime wiring."""
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 from focus_guard.config import Settings
-from focus_guard.main import build_scheduler, parse_args
+from focus_guard.main import build_runtime, parse_args
 
 
 def test_parse_args_modes() -> None:
     """Verify CLI flags parse correctly."""
-    assert parse_args([]).once_guard is False
-    assert parse_args([]).once_autopsy is False
+    default = parse_args([])
+    assert default.once_guard is False
+    assert default.once_autopsy is False
+    assert default.headless is False
+
     assert parse_args(["--once-guard"]).once_guard is True
     assert parse_args(["--once-autopsy"]).once_autopsy is True
+    assert parse_args(["--headless"]).headless is True
 
 
-def test_build_scheduler_registers_three_jobs(tmp_path: Path) -> None:
-    """Verify APScheduler registers tracker, guard, and autopsy jobs."""
+def test_build_runtime_wires_components(tmp_path: Path) -> None:
+    """Verify build_runtime initializes database and scheduler lifecycle cleanly."""
     settings = Settings(
         _env_file=None,
         db_path=tmp_path / "focus_guard.db",
@@ -25,12 +28,9 @@ def test_build_scheduler_registers_three_jobs(tmp_path: Path) -> None:
         autopsy_hour=22,
         autopsy_minute=0,
     )
-    scheduler = build_scheduler(
-        settings=settings,
-        tracker=MagicMock(),
-        guard_worker=MagicMock(),
-        autopsy_worker=MagicMock(),
-    )
-
-    job_ids = {job.id for job in scheduler.get_jobs()}
-    assert job_ids == {"window_tracker", "focus_guard", "daily_autopsy"}
+    runtime = build_runtime(settings)
+    runtime.start()
+    try:
+        assert runtime.get_status().is_running is True
+    finally:
+        runtime.stop()

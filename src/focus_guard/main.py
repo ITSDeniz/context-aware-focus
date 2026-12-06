@@ -1,17 +1,20 @@
-"""CLI entry point and APScheduler orchestration for FocusGuard."""
+"""CLI entry point, local web server, and system tray orchestration for FocusGuard."""
 
 import argparse
 import logging
+import threading
+import time
 from collections.abc import Sequence
 
-from apscheduler.schedulers.blocking import BlockingScheduler
-from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.interval import IntervalTrigger
+import uvicorn
 
 from focus_guard.config import Settings, get_settings
 from focus_guard.db.repository import SQLiteActivityRepository
 from focus_guard.llm.ollama_client import OllamaClient
+from focus_guard.runtime import FocusGuardRuntime
 from focus_guard.tracker.windows import WindowTracker
+from focus_guard.tray.app import FocusGuardTray
+from focus_guard.web.api import create_app
 from focus_guard.workers.autopsy_worker import DailyAutopsyWorker
 from focus_guard.workers.guard_worker import FocusGuardWorker
 
@@ -26,64 +29,8 @@ def configure_logging(level: str) -> None:
     )
 
 
-def build_scheduler(
-    settings: Settings,
-    tracker: WindowTracker,
-    guard_worker: FocusGuardWorker,
-    autopsy_worker: DailyAutopsyWorker,
-) -> BlockingScheduler:
-    """Create and configure the APScheduler instance with all background jobs."""
-    scheduler = BlockingScheduler()
-    scheduler.add_job(
-        tracker.capture_once,
-        trigger=IntervalTrigger(seconds=settings.tracker_interval_seconds),
-        id="window_tracker",
-        name="Active Window Tracker",
-        max_instances=1,
-    )
-    scheduler.add_job(
-        guard_worker.run_once,
-        trigger=IntervalTrigger(minutes=settings.guard_interval_minutes),
-        id="focus_guard",
-        name="Focus Guard Worker",
-        max_instances=1,
-    )
-    scheduler.add_job(
-        autopsy_worker.run_once,
-        trigger=CronTrigger(hour=settings.autopsy_hour, minute=settings.autopsy_minute),
-        id="daily_autopsy",
-        name="Daily Autopsy Worker",
-        max_instances=1,
-    )
-    return scheduler
-
-
-def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments."""
-    parser = argparse.ArgumentParser(
-        prog="focus-guard",
-        description="Local-first, privacy-preserving productivity monitor.",
-    )
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument(
-        "--once-guard",
-        action="store_true",
-        help="Run a single Focus Guard check and exit.",
-    )
-    group.add_argument(
-        "--once-autopsy",
-        action="store_true",
-        help="Generate today's Daily Autopsy report and exit.",
-    )
-    return parser.parse_args(argv)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """Initialize components and run FocusGuard in CLI or scheduler mode."""
-    args = parse_args(argv)
-    settings = get_settings()
-    configure_logging(settings.log_level)
-
+def build_runtime(settings: Settings) -> FocusGuardRuntime:
+    """Wire repository, LLM client, tracker, and workers into FocusGuardRuntime."""
     repository = SQLiteActivityRepository(settings.db_path)
     repository.initialize()
 
@@ -113,21 +60,91 @@ def main(argv: Sequence[str] | None = None) -> int:
         repository=repository,
         llm_client=llm_client,
     )
+    return FocusGuardRuntime(
+        settings=settings,
+        repository=repository,
+        tracker=tracker,
+        guard_worker=guard_worker,
+        autopsy_worker=autopsy_worker,
+    )
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments."""
+    parser = argparse.ArgumentParser(
+        prog="focus-guard",
+        description="Local-first, privacy-preserving productivity monitor.",
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--once-guard",
+        action="store_true",
+        help="Run a single Focus Guard check and exit.",
+    )
+    group.add_argument(
+        "--once-autopsy",
+        action="store_true",
+        help="Generate today's Daily Autopsy report and exit.",
+    )
+    group.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run scheduler and web dashboard without the Windows system tray icon.",
+    )
+    return parser.parse_args(argv)
+
+
+def _start_web_server(runtime: FocusGuardRuntime) -> tuple[uvicorn.Server, threading.Thread]:
+    """Start the local FastAPI dashboard server in a daemon thread."""
+    app = create_app(runtime)
+    config = uvicorn.Config(
+        app,
+        host=runtime.settings.web_host,
+        port=runtime.settings.web_port,
+        log_level="warning",
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Initialize components and run FocusGuard in CLI, headless, or tray mode."""
+    args = parse_args(argv)
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    runtime = build_runtime(settings)
 
     if args.once_guard:
-        guard_worker.run_once()
+        runtime.trigger_guard_now()
         return 0
 
     if args.once_autopsy:
-        autopsy_worker.run_once()
+        runtime.trigger_autopsy_now()
         return 0
 
-    scheduler = build_scheduler(settings, tracker, guard_worker, autopsy_worker)
-    logger.info("Starting FocusGuard scheduler (goal=%r)...", settings.goal)
+    runtime.start()
+    server, _ = _start_web_server(runtime)
+    dashboard_url = f"http://{settings.web_host}:{settings.web_port}"
+    logger.info("Dashboard available at %s", dashboard_url)
+
+    def shutdown() -> None:
+        server.should_exit = True
+        runtime.stop()
+
     try:
-        scheduler.start()
+        if args.headless:
+            while True:
+                time.sleep(1)
+        else:
+            tray = FocusGuardTray(runtime=runtime, dashboard_url=dashboard_url, on_quit=shutdown)
+            tray.run()
     except (KeyboardInterrupt, SystemExit):
-        logger.info("Shutting down FocusGuard scheduler.")
+        logger.info("Shutting down FocusGuard.")
+    finally:
+        shutdown()
+
     return 0
 
 
