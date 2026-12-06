@@ -1,14 +1,19 @@
 """FastAPI application exposing FocusGuard runtime controls, metrics, and reports."""
 
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from focus_guard.db.models import DailyActivitySummary, FocusCheckRecord
 from focus_guard.llm.ollama_client import DistractionVerdict
 from focus_guard.runtime import FocusGuardRuntime, RuntimeStatus
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class GoalUpdateRequest(BaseModel):
@@ -52,6 +57,12 @@ def create_app(runtime: FocusGuardRuntime) -> FastAPI:
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/status", response_model=RuntimeStatus)
     def get_status() -> RuntimeStatus:

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FocusGuard Dashboard</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+</head>
+
+<body>
+    <div class="container">
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-dot" id="status-dot"></span>
+                <div>
+                    <h1>FocusGuard</h1>
+                    <p class="subtitle" id="model-info">Local Productivity Monitor</p>
+                </div>
+            </div>
+            <div class="topbar-actions">
+                <span class="badge" id="status-badge">Loading...</span>
+                <button class="btn btn-secondary" id="toggle-pause-btn">Pause</button>
+                <button class="btn btn-secondary" id="run-guard-btn">Check Focus Now</button>
+                <button class="btn btn-primary" id="run-autopsy-btn">Generate Report</button>
+            </div>
+        </header>
+
+        <section class="card goal-card">
+            <form id="goal-form" class="goal-form">
+                <label for="goal-input">Current Focus Goal</label>
+                <div class="goal-row">
+                    <input type="text" id="goal-input" placeholder="What are you focusing on right now?" required />
+                    <button type="submit" class="btn btn-primary">Update Goal</button>
+                </div>
+            </form>
+            <p class="feedback" id="action-feedback" aria-live="polite"></p>
+        </section>
+
+        <section class="kpi-grid">
+            <div class="card kpi-card">
+                <span class="kpi-label">Tracked Today</span>
+                <strong class="kpi-value" id="kpi-total">0m</strong>
+            </div>
+            <div class="card kpi-card">
+                <span class="kpi-label">Longest Focus Block</span>
+                <strong class="kpi-value" id="kpi-longest">0m</strong>
+                <span class="kpi-sub" id="kpi-longest-app">—</span>
+            </div>
+            <div class="card kpi-card">
+                <span class="kpi-label">Context Switches</span>
+                <strong class="kpi-value" id="kpi-switches">0</strong>
+            </div>
+            <div class="card kpi-card">
+                <span class="kpi-label">Recent Focus Rate</span>
+                <strong class="kpi-value" id="kpi-focus-rate">—</strong>
+            </div>
+        </section>
+
+        <section class="main-grid">
+            <div class="card">
+                <div class="card-header">
+                    <h2>Time by Application (Today)</h2>
+                </div>
+                <div id="app-breakdown" class="app-list">
+                    <p class="empty-state">No activity recorded today yet.</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h2>Recent Focus Guard Verdicts</h2>
+                </div>
+                <div id="checks-list" class="checks-list">
+                    <p class="empty-state">No focus checks recorded yet.</p>
+                </div>
+            </div>
+        </section>
+
+        <section class="card reports-card">
+            <div class="card-header reports-header">
+                <h2>Daily Autopsy Reports</h2>
+                <select id="report-select" aria-label="Select report date">
+                    <option value="">No reports available</option>
+                </select>
+            </div>
+            <pre id="report-content" class="report-content">Select a date to view its nightly report.</pre>
+        </section>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+
+</html>
