@@ -123,3 +123,18 @@ def test_reports_listing_and_detail(tmp_path: Path) -> None:
 
     assert client.get("/api/reports/2026-12-04").status_code == 404
     assert client.get("/api/reports/not-a-date").status_code == 400
+
+
+def test_dashboard_and_static_assets_served(tmp_path: Path) -> None:
+    """Verify root dashboard HTML and static CSS/JS assets are served."""
+    client, _, _, _ = _make_client(tmp_path)
+
+    home_resp = client.get("/")
+    assert home_resp.status_code == 200
+    assert "FocusGuard Dashboard" in home_resp.text
+
+    css_resp = client.get("/static/styles.css")
+    assert css_resp.status_code == 200
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
