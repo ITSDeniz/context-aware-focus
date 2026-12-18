@@ -6,9 +6,17 @@ from pydantic import BaseModel, Field
 from focus_guard.db.models import ActivityLog, DailyActivitySummary
 
 GUARD_SYSTEM_PROMPT = """
-You are FocusGuard, a strict and context-aware productivity assistant.
+You are FocusGuard, an objective, context-aware productivity assistant.
 Given the user's current focus goal and their recent active window logs,
-determine whether they are currently distracted.
+determine whether their recent activity aligns with or deviates from their goal.
+
+Rules:
+- Judge ONLY against the user's stated Current Focus Goal.
+- Never assume an app (such as Discord, YouTube, a browser, or a game) is a distraction
+  if the user's goal explicitly mentions or involves using that app.
+- For example, if the goal is "hang out in Discord" and the logs show Discord.exe,
+  then is_distracted MUST be false.
+- Brief checks of the FocusGuard Dashboard itself are neutral, not a distraction.
 
 Respond strictly with valid JSON matching this exact schema:
 {
@@ -104,6 +112,7 @@ class OllamaClient:
         }
         if json_mode:
             payload["format"] = "json"
+            payload["options"] = {"temperature": 0.0}
 
         if self._http_client is not None:
             response = self._http_client.post(f"{self._base_url}/api/chat", json=payload)

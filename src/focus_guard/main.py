@@ -3,7 +3,6 @@
 import argparse
 import logging
 import threading
-import time
 from collections.abc import Sequence
 
 import uvicorn
@@ -129,20 +128,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     dashboard_url = f"http://{settings.web_host}:{settings.web_port}"
     logger.info("Dashboard available at %s", dashboard_url)
 
+    stop_event = threading.Event()
+    tray: FocusGuardTray | None = None
+
     def shutdown() -> None:
+        stop_event.set()
         server.should_exit = True
         runtime.stop()
 
     try:
-        if args.headless:
-            while True:
-                time.sleep(1)
-        else:
+        if not args.headless:
             tray = FocusGuardTray(runtime=runtime, dashboard_url=dashboard_url, on_quit=shutdown)
-            tray.run()
+            threading.Thread(target=tray.run, daemon=True).start()
+
+        while not stop_event.is_set():
+            stop_event.wait(timeout=0.5)
     except (KeyboardInterrupt, SystemExit):
         logger.info("Shutting down FocusGuard.")
     finally:
+        if tray is not None:
+            tray.quit()
         shutdown()
 
     return 0
