@@ -77,6 +77,7 @@ def test_window_tracker_capture_once_persists_record(
     )
     mock_win32process = SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, 555))
 
+    monkeypatch.setattr(windows, "get_idle_seconds", lambda: 0.0)
     monkeypatch.setattr(windows, "_win32gui", mock_win32gui)
     monkeypatch.setattr(windows, "_win32process", mock_win32process)
     monkeypatch.setattr(

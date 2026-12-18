@@ -1,6 +1,6 @@
 """Unit tests for the FocusGuardWorker and Windows toast notifications."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -185,3 +185,45 @@ def test_guard_worker_uses_dynamic_goal_and_persists_check(tmp_path: Path) -> No
     assert len(stored) == 1
     assert stored[0].goal == "Dynamic goal from dashboard"
     assert stored[0].is_distracted is False
+
+
+def test_guard_worker_clamps_lookback_to_goal_updated_at(tmp_path: Path) -> None:
+    """Verify activity logged before a goal change is excluded from the next check."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+
+    now = datetime(2026, 12, 18, 20, 10, 0, tzinfo=UTC)
+    goal_changed_at = now - timedelta(minutes=2)
+    repo.set_state("goal", "Hang out in Discord")
+    repo.set_state("goal_updated_at", goal_changed_at.isoformat())
+
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now - timedelta(minutes=10),
+            process_name="Code.exe",
+            window_title="old_task.py",
+            duration_seconds=15,
+        )
+    )
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=now - timedelta(minutes=1),
+            process_name="Discord.exe",
+            window_title="Friends - Discord",
+            duration_seconds=15,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.check_distraction.return_value = DistractionVerdict(
+        is_distracted=False,
+        confidence=0.95,
+        reason="Using Discord as intended.",
+        nudge_message="",
+    )
+    worker = guard_worker.FocusGuardWorker(settings, repo, llm_client, notifier=MagicMock())
+    worker.run_once(now=now)
+
+    passed_activities = llm_client.check_distraction.call_args.kwargs["activities"]
+    assert [item.process_name for item in passed_activities] == ["Discord.exe"]

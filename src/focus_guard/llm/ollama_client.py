@@ -56,7 +56,11 @@ def format_activity_logs(activities: list[ActivityLog]) -> str:
     """Format activity log entries with a pre-computed per-app percentage summary."""
     totals: Counter[str] = Counter()
     for entry in activities:
-        totals[entry.process_name] += entry.duration_seconds
+        if "focusguard dashboard" in entry.window_title.lower():
+            label = "FocusGuard Dashboard (neutral)"
+        else:
+            label = entry.process_name
+        totals[label] += entry.duration_seconds
 
     grand_total = sum(totals.values()) or 1
     summary_parts = [

@@ -50,6 +50,16 @@ class FocusGuardWorker:
         """Inspect recent logs, query Ollama, persist the verdict, and notify if distracted."""
         current_time = now.astimezone(UTC) if now is not None else datetime.now(UTC)
         since = current_time - timedelta(minutes=self._settings.lookback_minutes)
+
+        goal_updated_raw = self._repository.get_state("goal_updated_at")
+        if goal_updated_raw:
+            try:
+                goal_updated_at = datetime.fromisoformat(goal_updated_raw).astimezone(UTC)
+                if goal_updated_at <= current_time:
+                    since = max(since, goal_updated_at)
+            except ValueError:
+                logger.warning("Ignoring invalid goal_updated_at value: %r", goal_updated_raw)
+
         activities = self._repository.get_recent_activities(since=since)
 
         if not activities:

@@ -65,10 +65,12 @@ class DailyAutopsyWorker:
             logger.info("No tracked activity for %s; skipping daily autopsy.", report_date)
             return None
 
+        active_goal = self._repository.get_state("goal") or self._settings.goal
+
         try:
             report_body = self._llm_client.generate_daily_autopsy(
                 model=self._settings.ollama_autopsy_model,
-                goal=self._settings.goal,
+                goal=active_goal,
                 summary=summary,
             )
         except (httpx.HTTPError, ValueError) as exc:

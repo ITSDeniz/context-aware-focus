@@ -136,10 +136,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         server.should_exit = True
         runtime.stop()
 
+    def run_tray(tray_app: FocusGuardTray) -> None:
+        try:
+            tray_app.run()
+        except Exception:
+            logger.exception("System tray failed; initiating shutdown.")
+            stop_event.set()
+
     try:
         if not args.headless:
             tray = FocusGuardTray(runtime=runtime, dashboard_url=dashboard_url, on_quit=shutdown)
-            threading.Thread(target=tray.run, daemon=True).start()
+            threading.Thread(target=run_tray, args=(tray,), daemon=True).start()
 
         while not stop_event.is_set():
             stop_event.wait(timeout=0.5)

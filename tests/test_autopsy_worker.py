@@ -84,3 +84,27 @@ def test_send_telegram_message_success_and_failure() -> None:
 
     fail_client = httpx.Client(transport=httpx.MockTransport(fail_handler))
     assert send_telegram_message("token", "chat-1", "Hello", http_client=fail_client) is False
+
+
+def test_autopsy_worker_uses_dynamic_goal_from_repository(tmp_path: Path) -> None:
+    """Verify DailyAutopsyWorker reads the live goal persisted in app_state."""
+    settings = _make_settings(tmp_path)
+    repo = SQLiteActivityRepository(settings.db_path)
+    repo.initialize()
+    repo.set_state("goal", "Live dashboard goal")
+    repo.log_activity(
+        ActivityLogCreate(
+            timestamp=datetime(2026, 12, 3, 10, 0, 0, tzinfo=UTC),
+            process_name="Code.exe",
+            window_title="autopsy_worker.py",
+            duration_seconds=60,
+        )
+    )
+
+    llm_client = MagicMock()
+    llm_client.generate_daily_autopsy.return_value = "## Executive Summary\nDone."
+    worker = DailyAutopsyWorker(settings, repo, llm_client, telegram_sender=MagicMock())
+
+    worker.run_once(target_date=date(2026, 12, 3))
+
+    assert llm_client.generate_daily_autopsy.call_args.kwargs["goal"] == "Live dashboard goal"

@@ -18,8 +18,9 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.db_path == Path("data/focus_guard.db")
     assert settings.reports_dir == Path("reports")
     assert settings.tracker_interval_seconds == 15
+    assert settings.idle_threshold_seconds == 300
     assert settings.guard_interval_minutes == 5
-    assert settings.lookback_minutes == 15
+    assert settings.lookback_minutes == 5
     assert settings.autopsy_hour == 22
     assert settings.autopsy_minute == 0
     assert settings.ollama_guard_model == "qwen2.5:3b"

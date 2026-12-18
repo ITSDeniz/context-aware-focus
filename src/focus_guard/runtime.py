@@ -2,7 +2,8 @@
 
 import logging
 import threading
-from datetime import date
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -52,9 +53,24 @@ class FocusGuardRuntime:
         self._lock = threading.RLock()
         self._scheduler = BackgroundScheduler()
         self._is_running = False
+        self._pause_listeners: list[Callable[[bool], None]] = []
 
         self._repository.initialize()
         self._is_paused = self._repository.get_state("is_paused") == "true"
+
+    def add_pause_listener(self, listener: Callable[[bool], None]) -> None:
+        """Register a callback invoked with `is_paused` whenever tracking state changes."""
+        with self._lock:
+            self._pause_listeners.append(listener)
+
+    def _notify_pause_listeners(self, is_paused: bool) -> None:
+        with self._lock:
+            listeners = list(self._pause_listeners)
+        for listener in listeners:
+            try:
+                listener(is_paused)
+            except Exception:
+                logger.exception("Error in pause state listener.")
 
     @property
     def settings(self) -> Settings:
@@ -71,13 +87,15 @@ class FocusGuardRuntime:
         with self._lock:
             return self._repository.get_state("goal") or self._settings.goal
 
-    def set_goal(self, goal: str) -> str:
-        """Persist a new active focus goal."""
+    def set_goal(self, goal: str, updated_at: datetime | None = None) -> str:
+        """Persist a new active focus goal and record when it took effect."""
         cleaned = goal.strip()
         if not cleaned:
             raise ValueError("Focus goal cannot be empty.")
+        timestamp = (updated_at or datetime.now(UTC)).astimezone(UTC).isoformat()
         with self._lock:
             self._repository.set_state("goal", cleaned)
+            self._repository.set_state("goal_updated_at", timestamp)
             logger.info("Updated active focus goal to: %s", cleaned)
             return cleaned
 
@@ -137,6 +155,7 @@ class FocusGuardRuntime:
             if self._is_running:
                 self._pause_tracking_jobs()
             logger.info("FocusGuard tracking paused.")
+        self._notify_pause_listeners(True)
 
     def resume(self) -> None:
         """Resume active window tracking and distraction checks."""
@@ -146,6 +165,7 @@ class FocusGuardRuntime:
             if self._is_running:
                 self._resume_tracking_jobs()
             logger.info("FocusGuard tracking resumed.")
+        self._notify_pause_listeners(False)
 
     def _pause_tracking_jobs(self) -> None:
         for job_id in ("window_tracker", "focus_guard"):

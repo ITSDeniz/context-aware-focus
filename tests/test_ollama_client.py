@@ -153,3 +153,29 @@ def test_format_activity_logs_includes_percentage_breakdown() -> None:
 
     assert "App Breakdown: Discord.exe: 75% (45s), WhatsApp.exe: 25% (15s)" in formatted
     assert "Timeline:" in formatted
+
+
+def test_format_activity_logs_labels_dashboard_neutrally() -> None:
+    """Verify FocusGuard Dashboard tabs do not inflate browser percentages."""
+    base = datetime(2026, 12, 18, 20, 0, 0, tzinfo=UTC)
+    logs = [
+        ActivityLog(
+            id=1,
+            timestamp=base,
+            process_name="brave.exe",
+            window_title="FocusGuard Dashboard - Brave",
+            duration_seconds=30,
+        ),
+        ActivityLog(
+            id=2,
+            timestamp=base,
+            process_name="Discord.exe",
+            window_title="Friends - Discord",
+            duration_seconds=30,
+        ),
+    ]
+
+    formatted = format_activity_logs(logs)
+
+    assert "FocusGuard Dashboard (neutral): 50% (30s)" in formatted
+    assert "brave.exe: " not in formatted

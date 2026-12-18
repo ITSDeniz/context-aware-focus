@@ -2,6 +2,8 @@
 
 import sqlite3
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 
@@ -66,15 +68,21 @@ class SQLiteActivityRepository(ActivityRepository):
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self._db_path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self._db_path, timeout=10.0)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def initialize(self) -> None:
-        """Ensure the database directory, tables, and indexes exist."""
+        """Ensure the database directory, WAL mode, tables, and indexes exist."""
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(ACTIVITY_LOGS_SCHEMA_SQL)
 
     def log_activity(self, entry: ActivityLogCreate) -> ActivityLog:

@@ -74,11 +74,11 @@ copy .env.example .env
 | `FOCUS_GUARD_DB_PATH` | `data/focus_guard.db` | SQLite database file path |
 | `FOCUS_GUARD_REPORTS_DIR` | `reports` | Output directory for daily Markdown reports |
 | `FOCUS_GUARD_TRACKER_INTERVAL_SECONDS` | `15` | Active window polling interval (seconds) |
-| `FOCUS_GUARD_IDLE_THRESHOLD_SECONDS` | `60` | Skip logging after this many idle seconds (`0` disables) |
+| `FOCUS_GUARD_IDLE_THRESHOLD_SECONDS` | `300` | Skip logging after this many idle seconds (`0` disables) |
 | `FOCUS_GUARD_IGNORED_PROCESSES` | `["1password.exe", "bitwarden.exe", "keepassxc.exe"]` | Process names excluded for privacy |
 | `FOCUS_GUARD_RETENTION_DAYS` | `30` | Days to keep raw activity logs in SQLite |
 | `FOCUS_GUARD_GUARD_INTERVAL_MINUTES` | `5` | Distraction check interval (minutes) |
-| `FOCUS_GUARD_LOOKBACK_MINUTES` | `15` | Activity window sent to the guard model (minutes) |
+| `FOCUS_GUARD_LOOKBACK_MINUTES` | `5` | Activity window sent to the guard model (minutes) |
 | `FOCUS_GUARD_AUTOPSY_HOUR` | `22` | Hour (0–23) for the nightly autopsy job |
 | `FOCUS_GUARD_AUTOPSY_MINUTE` | `0` | Minute (0–59) for the nightly autopsy job |
 | `FOCUS_GUARD_OLLAMA_BASE_URL` | `http://localhost:11434` | Local Ollama REST API URL |
