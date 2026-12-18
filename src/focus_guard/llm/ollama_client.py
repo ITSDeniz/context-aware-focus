@@ -1,5 +1,7 @@
 """Local Ollama REST API client with Pydantic-validated structured outputs."""
 
+from collections import Counter
+
 import httpx
 from pydantic import BaseModel, Field
 
@@ -51,7 +53,18 @@ class DistractionVerdict(BaseModel):
 
 
 def format_activity_logs(activities: list[ActivityLog]) -> str:
-    """Format activity log entries into a concise prompt-friendly timeline."""
+    """Format activity log entries with a pre-computed per-app percentage summary."""
+    totals: Counter[str] = Counter()
+    for entry in activities:
+        totals[entry.process_name] += entry.duration_seconds
+
+    grand_total = sum(totals.values()) or 1
+    summary_parts = [
+        f"{name}: {round((seconds / grand_total) * 100)}% ({seconds}s)"
+        for name, seconds in totals.most_common()
+    ]
+    summary_line = "App Breakdown: " + ", ".join(summary_parts)
+
     lines = [
         (
             f"- [{entry.timestamp.isoformat()}] "
@@ -60,7 +73,7 @@ def format_activity_logs(activities: list[ActivityLog]) -> str:
         )
         for entry in activities
     ]
-    return "\n".join(lines)
+    return f"{summary_line}\n\nTimeline:\n" + "\n".join(lines)
 
 
 def format_daily_summary(summary: DailyActivitySummary) -> str:

@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from focus_guard.db.models import ActivityLog, AppUsageSummary, DailyActivitySummary
-from focus_guard.llm.ollama_client import OllamaClient
+from focus_guard.llm.ollama_client import OllamaClient, format_activity_logs
 
 
 def _sample_activities() -> list[ActivityLog]:
@@ -127,3 +127,29 @@ def test_generate_daily_autopsy_returns_markdown() -> None:
     )
 
     assert "## Executive Summary" in markdown
+
+
+def test_format_activity_logs_includes_percentage_breakdown() -> None:
+    """Verify format_activity_logs prepends sorted per-app percentages."""
+    base = datetime(2026, 12, 18, 20, 0, 0, tzinfo=UTC)
+    logs = [
+        ActivityLog(
+            id=1,
+            timestamp=base,
+            process_name="Discord.exe",
+            window_title="General",
+            duration_seconds=45,
+        ),
+        ActivityLog(
+            id=2,
+            timestamp=base,
+            process_name="WhatsApp.exe",
+            window_title="Chat",
+            duration_seconds=15,
+        ),
+    ]
+
+    formatted = format_activity_logs(logs)
+
+    assert "App Breakdown: Discord.exe: 75% (45s), WhatsApp.exe: 25% (15s)" in formatted
+    assert "Timeline:" in formatted
