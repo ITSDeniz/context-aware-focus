@@ -30,6 +30,7 @@ def test_check_distraction_valid_json() -> None:
         assert request.url.path == "/api/chat"
         body = json.loads(request.content.decode("utf-8"))
         assert body["format"] == "json"
+        assert body["options"] == {"temperature": 0.0}
         assert body["model"] == "qwen2.5:3b"
         return httpx.Response(
             200,
