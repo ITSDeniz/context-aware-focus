@@ -33,5 +33,5 @@ jobs:
       - name: Run Ruff formatter check
         run: ruff format --check .
 
-      - name: Run Pytest
-        run: pytest
+      - name: Run Pytest with coverage
+        run: pytest --cov=focus_guard --cov-report=term-missing
