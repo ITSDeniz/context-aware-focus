@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from focus_guard.config import Settings
 from focus_guard.db.models import FocusCheckCreate
 from focus_guard.db.repository import ActivityRepository
+from focus_guard.llm.goal_matcher import match_goal
 from focus_guard.llm.ollama_client import DistractionVerdict, OllamaClient
 
 try:
@@ -18,6 +19,8 @@ except ImportError:  # pragma: no cover - non-Windows environments (e.g., Linux 
     _Notification = None
 
 logger = logging.getLogger(__name__)
+
+GOAL_MATCH_THRESHOLD = 0.6
 
 
 def send_toast_notification(title: str, message: str) -> bool:
@@ -70,16 +73,30 @@ class FocusGuardWorker:
             return None
 
         active_goal = self._repository.get_state("goal") or self._settings.goal
+        match = match_goal(active_goal, activities)
 
-        try:
-            verdict = self._llm_client.check_distraction(
-                model=self._settings.ollama_guard_model,
-                goal=active_goal,
-                activities=activities,
+        if match.total_seconds > 0 and match.ratio >= GOAL_MATCH_THRESHOLD:
+            keywords = ", ".join(sorted(match.keywords))
+            verdict = DistractionVerdict(
+                reason=(
+                    f"{round(match.ratio * 100)}% of recent time is in windows matching "
+                    f"your goal ({keywords})."
+                ),
+                is_distracted=False,
+                confidence=round(match.ratio, 2),
+                nudge_message="",
             )
-        except (httpx.HTTPError, ValidationError, ValueError) as exc:
-            logger.error("Focus Guard LLM check failed: %s", exc)
-            return None
+            logger.debug("Goal keyword match %.2f; skipping LLM call.", match.ratio)
+        else:
+            try:
+                verdict = self._llm_client.check_distraction(
+                    model=self._settings.ollama_guard_model,
+                    goal=active_goal,
+                    activities=activities,
+                )
+            except (httpx.HTTPError, ValidationError, ValueError) as exc:
+                logger.error("Focus Guard LLM check failed: %s", exc)
+                return None
 
         self._repository.log_focus_check(
             FocusCheckCreate(

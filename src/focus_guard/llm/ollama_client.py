@@ -6,28 +6,27 @@ import httpx
 from pydantic import BaseModel, Field
 
 from focus_guard.db.models import ActivityLog, DailyActivitySummary
+from focus_guard.llm.goal_matcher import is_dashboard_entry, match_goal
 
 GUARD_SYSTEM_PROMPT = """
-You are FocusGuard, an objective, context-aware productivity assistant.
-Given the user's Current Focus Goal and their Recent Activity Logs,
-determine whether the majority of their recent activity aligns with their goal.
+You are FocusGuard, a neutral assistant that checks whether a user's recent computer
+activity matches the goal THEY chose. You have no opinion about which apps are good
+or bad: any app or website is acceptable if the goal mentions or implies it.
 
-Rules:
-1. Judge strictly against the stated Current Focus Goal.
-2. Focused (is_distracted = false): Only when the majority of recent logs directly
-   match the app or topic in the goal (for example, Discord.exe when the goal is
-   "hang out in Discord", or code editors/docs when the goal is coding).
-3. Distracted (is_distracted = true): When the majority of recent logs show apps,
-   websites, or topics unrelated to the goal (for example, browsing movies, Reddit,
-   or YouTube when the goal is Discord or coding).
-4. Brief checks of the FocusGuard Dashboard itself are neutral, not a distraction.
+How to decide:
+1. Read the Current Focus Goal literally.
+2. Look at the App Breakdown and window titles.
+3. If most tracked time is on what the goal describes, the user is focused.
+4. If most tracked time is on things the goal does not mention or imply, the user
+   is distracted.
+5. FocusGuard Dashboard time is neutral and must be ignored.
 
-Respond strictly with valid JSON matching this exact schema:
+Write the "reason" FIRST, then decide. Respond with valid JSON in exactly this order:
 {
+  "reason": "one sentence comparing the main apps/titles to the goal",
   "is_distracted": boolean,
   "confidence": float between 0.0 and 1.0,
-  "reason": "short objective explanation comparing the actual apps/titles to the goal",
-  "nudge_message": "brief, constructive 1-sentence reminder if distracted, else empty string"
+  "nudge_message": "one constructive sentence if distracted, else empty string"
 }
 """.strip()
 
@@ -46,9 +45,9 @@ Be objective, data-driven, and constructive. Do not invent metrics not present i
 class DistractionVerdict(BaseModel):
     """Structured distraction assessment returned by the local LLM."""
 
+    reason: str = Field(min_length=1)
     is_distracted: bool
     confidence: float = Field(ge=0.0, le=1.0)
-    reason: str = Field(min_length=1)
     nudge_message: str = Field(default="")
 
 
@@ -56,7 +55,7 @@ def format_activity_logs(activities: list[ActivityLog]) -> str:
     """Format activity log entries with a pre-computed per-app percentage summary."""
     totals: Counter[str] = Counter()
     for entry in activities:
-        if "focusguard dashboard" in entry.window_title.lower():
+        if is_dashboard_entry(entry):
             label = "FocusGuard Dashboard (neutral)"
         else:
             label = entry.process_name
@@ -155,8 +154,12 @@ class OllamaClient:
     ) -> DistractionVerdict:
         """Evaluate recent activity logs against the user's goal."""
         timeline = format_activity_logs(activities)
+        match = match_goal(goal, activities)
+        keywords = ", ".join(sorted(match.keywords)) or "none"
         user_prompt = (
-            f"Current Focus Goal: {goal}\n\n"
+            f"Current Focus Goal: {goal}\n"
+            f"Goal keywords: {keywords}\n"
+            f"Time in windows mentioning a goal keyword: {round(match.ratio * 100)}%\n\n"
             f"Recent Activity Logs:\n{timeline}\n\n"
             "Return your assessment as JSON."
         )
