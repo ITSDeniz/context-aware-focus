@@ -12,11 +12,7 @@ from focus_guard.db.models import FocusCheckCreate
 from focus_guard.db.repository import ActivityRepository
 from focus_guard.llm.goal_matcher import match_goal
 from focus_guard.llm.ollama_client import DistractionVerdict, OllamaClient
-
-try:
-    from winotify import Notification as _Notification
-except ImportError:  # pragma: no cover - non-Windows environments (e.g., Linux CI)
-    _Notification = None
+from focus_guard.notifications import send_notification
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +20,8 @@ GOAL_MATCH_THRESHOLD = 0.6
 
 
 def send_toast_notification(title: str, message: str) -> bool:
-    """Display a Windows Toast notification if winotify is available."""
-    if _Notification is None:
-        logger.warning("winotify is unavailable; skipping toast notification.")
-        return False
-
-    toast = _Notification(app_id="FocusGuard", title=title, msg=message)
-    toast.show()
-    return True
+    """Display a native desktop notification (backwards-compatible wrapper)."""
+    return send_notification(title, message)
 
 
 class FocusGuardWorker:
@@ -42,7 +32,7 @@ class FocusGuardWorker:
         settings: Settings,
         repository: ActivityRepository,
         llm_client: OllamaClient,
-        notifier: Callable[[str, str], bool] = send_toast_notification,
+        notifier: Callable[[str, str], bool] = send_notification,
     ) -> None:
         self._settings = settings
         self._repository = repository

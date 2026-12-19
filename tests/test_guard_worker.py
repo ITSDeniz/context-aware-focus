@@ -132,21 +132,17 @@ def test_guard_worker_handles_ollama_http_error(tmp_path: Path) -> None:
     notifier.assert_not_called()
 
 
-def test_send_toast_notification_uses_winotify(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify send_toast_notification invokes winotify Notification.show()."""
-    mock_instance = MagicMock()
-    mock_cls = MagicMock(return_value=mock_instance)
-    monkeypatch.setattr(guard_worker, "_Notification", mock_cls)
+def test_send_toast_notification_delegates_to_send_notification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify send_toast_notification forwards calls to send_notification."""
+    mock_notify = MagicMock(return_value=True)
+    monkeypatch.setattr(guard_worker, "send_notification", mock_notify)
 
     sent = guard_worker.send_toast_notification("FocusGuard Alert", "Stay focused!")
 
     assert sent is True
-    mock_cls.assert_called_once_with(
-        app_id="FocusGuard",
-        title="FocusGuard Alert",
-        msg="Stay focused!",
-    )
-    mock_instance.show.assert_called_once()
+    mock_notify.assert_called_once_with("FocusGuard Alert", "Stay focused!")
 
 
 def test_guard_worker_uses_dynamic_goal_and_persists_check(tmp_path: Path) -> None:
