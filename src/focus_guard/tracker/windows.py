@@ -1,15 +1,15 @@
-"""Windows foreground window, idle time, and process tracker."""
+"""Windows foreground window, idle time, and process tracker backend."""
 
 import ctypes
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import psutil
 
-from focus_guard.db.models import ActivityLog, ActivityLogCreate
 from focus_guard.db.repository import ActivityRepository
+from focus_guard.tracker.base import ActiveWindowSnapshot, WindowBackend
+from focus_guard.tracker.base import WindowTracker as BaseWindowTracker
 
 try:
     import win32gui as _win32gui
@@ -23,15 +23,6 @@ logger = logging.getLogger(__name__)
 
 class _LastInputInfo(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
-
-@dataclass(frozen=True, slots=True)
-class ActiveWindowSnapshot:
-    """Point-in-time snapshot of the user's active foreground window."""
-
-    process_name: str
-    window_title: str
-    captured_at: datetime
 
 
 def get_idle_seconds() -> float | None:
@@ -82,8 +73,18 @@ def get_active_window() -> ActiveWindowSnapshot | None:
     )
 
 
-class WindowTracker:
-    """Polls the active window and persists snapshots via an ActivityRepository."""
+class WindowsWindowBackend(WindowBackend):
+    """Windows implementation of WindowBackend using Win32 APIs and psutil."""
+
+    def get_active_window(self) -> ActiveWindowSnapshot | None:
+        return get_active_window()
+
+    def get_idle_seconds(self) -> float | None:
+        return get_idle_seconds()
+
+
+class WindowTracker(BaseWindowTracker):
+    """Windows-default WindowTracker preserving backwards-compatible construction."""
 
     def __init__(
         self,
@@ -91,32 +92,12 @@ class WindowTracker:
         interval_seconds: int = 15,
         idle_threshold_seconds: int = 300,
         ignored_processes: Sequence[str] = (),
+        backend: WindowBackend | None = None,
     ) -> None:
-        self._repository = repository
-        self._interval_seconds = interval_seconds
-        self._idle_threshold_seconds = idle_threshold_seconds
-        self._ignored_processes = {name.strip().lower() for name in ignored_processes if name}
-
-    def capture_once(self) -> ActivityLog | None:
-        """Capture the current active window if user is active and app is not ignored."""
-        if self._idle_threshold_seconds > 0:
-            idle_seconds = get_idle_seconds()
-            if idle_seconds is not None and idle_seconds >= self._idle_threshold_seconds:
-                logger.debug("User idle for %.1fs; skipping capture.", idle_seconds)
-                return None
-
-        snapshot = get_active_window()
-        if snapshot is None:
-            return None
-
-        if snapshot.process_name.lower() in self._ignored_processes:
-            logger.debug("Process %s is in privacy blocklist; skipping.", snapshot.process_name)
-            return None
-
-        entry = ActivityLogCreate(
-            timestamp=snapshot.captured_at,
-            process_name=snapshot.process_name,
-            window_title=snapshot.window_title,
-            duration_seconds=self._interval_seconds,
+        super().__init__(
+            repository=repository,
+            interval_seconds=interval_seconds,
+            idle_threshold_seconds=idle_threshold_seconds,
+            ignored_processes=ignored_processes,
+            backend=backend if backend is not None else WindowsWindowBackend(),
         )
-        return self._repository.log_activity(entry)

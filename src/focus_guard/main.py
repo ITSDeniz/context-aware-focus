@@ -11,7 +11,7 @@ from focus_guard.config import Settings, get_settings
 from focus_guard.db.repository import SQLiteActivityRepository
 from focus_guard.llm.ollama_client import OllamaClient
 from focus_guard.runtime import FocusGuardRuntime
-from focus_guard.tracker.windows import WindowTracker
+from focus_guard.tracker import WindowTracker, create_window_backend
 from focus_guard.tray.app import FocusGuardTray
 from focus_guard.web.api import create_app
 from focus_guard.workers.autopsy_worker import DailyAutopsyWorker
@@ -48,6 +48,7 @@ def build_runtime(settings: Settings) -> FocusGuardRuntime:
         interval_seconds=settings.tracker_interval_seconds,
         idle_threshold_seconds=settings.idle_threshold_seconds,
         ignored_processes=settings.ignored_processes,
+        backend=create_window_backend(),
     )
     guard_worker = FocusGuardWorker(
         settings=settings,
