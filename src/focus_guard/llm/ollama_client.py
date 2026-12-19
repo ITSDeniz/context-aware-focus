@@ -1,29 +1,32 @@
 """Local Ollama REST API client with Pydantic-validated structured outputs."""
 
+from collections import Counter
+
 import httpx
 from pydantic import BaseModel, Field
 
 from focus_guard.db.models import ActivityLog, DailyActivitySummary
+from focus_guard.llm.goal_matcher import is_dashboard_entry, match_goal
 
 GUARD_SYSTEM_PROMPT = """
-You are FocusGuard, an objective, context-aware productivity assistant.
-Given the user's current focus goal and their recent active window logs,
-determine whether their recent activity aligns with or deviates from their goal.
+You are FocusGuard, a neutral assistant that checks whether a user's recent computer
+activity matches the goal THEY chose. You have no opinion about which apps are good
+or bad: any app or website is acceptable if the goal mentions or implies it.
 
-Rules:
-- Judge ONLY against the user's stated Current Focus Goal.
-- Never assume an app (such as Discord, YouTube, a browser, or a game) is a distraction
-  if the user's goal explicitly mentions or involves using that app.
-- For example, if the goal is "hang out in Discord" and the logs show Discord.exe,
-  then is_distracted MUST be false.
-- Brief checks of the FocusGuard Dashboard itself are neutral, not a distraction.
+How to decide:
+1. Read the Current Focus Goal literally.
+2. Look at the App Breakdown and window titles.
+3. If most tracked time is on what the goal describes, the user is focused.
+4. If most tracked time is on things the goal does not mention or imply, the user
+   is distracted.
+5. FocusGuard Dashboard time is neutral and must be ignored.
 
-Respond strictly with valid JSON matching this exact schema:
+Write the "reason" FIRST, then decide. Respond with valid JSON in exactly this order:
 {
+  "reason": "one sentence comparing the main apps/titles to the goal",
   "is_distracted": boolean,
   "confidence": float between 0.0 and 1.0,
-  "reason": "short objective explanation of what the user is doing vs their goal",
-  "nudge_message": "brief, constructive 1-sentence reminder if distracted, else empty string"
+  "nudge_message": "one constructive sentence if distracted, else empty string"
 }
 """.strip()
 
@@ -42,14 +45,29 @@ Be objective, data-driven, and constructive. Do not invent metrics not present i
 class DistractionVerdict(BaseModel):
     """Structured distraction assessment returned by the local LLM."""
 
+    reason: str = Field(min_length=1)
     is_distracted: bool
     confidence: float = Field(ge=0.0, le=1.0)
-    reason: str = Field(min_length=1)
     nudge_message: str = Field(default="")
 
 
 def format_activity_logs(activities: list[ActivityLog]) -> str:
-    """Format activity log entries into a concise prompt-friendly timeline."""
+    """Format activity log entries with a pre-computed per-app percentage summary."""
+    totals: Counter[str] = Counter()
+    for entry in activities:
+        if is_dashboard_entry(entry):
+            label = "FocusGuard Dashboard (neutral)"
+        else:
+            label = entry.process_name
+        totals[label] += entry.duration_seconds
+
+    grand_total = sum(totals.values()) or 1
+    summary_parts = [
+        f"{name}: {round((seconds / grand_total) * 100)}% ({seconds}s)"
+        for name, seconds in totals.most_common()
+    ]
+    summary_line = "App Breakdown: " + ", ".join(summary_parts)
+
     lines = [
         (
             f"- [{entry.timestamp.isoformat()}] "
@@ -58,7 +76,7 @@ def format_activity_logs(activities: list[ActivityLog]) -> str:
         )
         for entry in activities
     ]
-    return "\n".join(lines)
+    return f"{summary_line}\n\nTimeline:\n" + "\n".join(lines)
 
 
 def format_daily_summary(summary: DailyActivitySummary) -> str:
@@ -136,8 +154,12 @@ class OllamaClient:
     ) -> DistractionVerdict:
         """Evaluate recent activity logs against the user's goal."""
         timeline = format_activity_logs(activities)
+        match = match_goal(goal, activities)
+        keywords = ", ".join(sorted(match.keywords)) or "none"
         user_prompt = (
-            f"Current Focus Goal: {goal}\n\n"
+            f"Current Focus Goal: {goal}\n"
+            f"Goal keywords: {keywords}\n"
+            f"Time in windows mentioning a goal keyword: {round(match.ratio * 100)}%\n\n"
             f"Recent Activity Logs:\n{timeline}\n\n"
             "Return your assessment as JSON."
         )

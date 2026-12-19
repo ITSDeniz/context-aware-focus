@@ -12,6 +12,15 @@ const reportContent = document.getElementById("report-content");
 
 let currentPaused = false;
 
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+}
+
 function formatDuration(totalSeconds) {
     if (!totalSeconds) return "0m";
     const hours = Math.floor(totalSeconds / 3600);
@@ -72,7 +81,7 @@ async function refreshSummary() {
             return `
         <div>
           <div class="app-item-top">
-            <span>${item.process_name}</span>
+            <span>${escapeHtml(item.process_name)}</span>
             <span>${formatDuration(item.total_seconds)}</span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width: ${pct}%"></div></div>
@@ -111,7 +120,7 @@ async function refreshChecks() {
             <span class="${pillClass}">${label} (${pct}%)</span>
             <span>${time}</span>
           </div>
-          <div>${check.reason}</div>
+          <div>${escapeHtml(check.reason)}</div>
         </div>
       `;
         })
@@ -128,7 +137,10 @@ async function refreshReports() {
 
     const previous = reportSelect.value;
     reportSelect.innerHTML = reports
-        .map((r) => `<option value="${r.report_date}">${r.report_date}</option>`)
+        .map((r) => {
+            const safeDate = escapeHtml(r.report_date);
+            return `<option value="${safeDate}">${safeDate}</option>`;
+        })
         .join("");
 
     if (previous && reports.some((r) => r.report_date === previous)) {

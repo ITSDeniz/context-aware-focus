@@ -41,4 +41,6 @@ def test_tray_actions_delegate_to_runtime_and_browser() -> None:
     runtime.resume.assert_called_once()
 
     tray.quit()
+    tray.quit()
     on_quit.assert_called_once()
+    runtime.add_pause_listener.assert_called_once_with(tray.sync_icon_state)

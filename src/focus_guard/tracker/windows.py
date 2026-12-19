@@ -89,7 +89,7 @@ class WindowTracker:
         self,
         repository: ActivityRepository,
         interval_seconds: int = 15,
-        idle_threshold_seconds: int = 60,
+        idle_threshold_seconds: int = 300,
         ignored_processes: Sequence[str] = (),
     ) -> None:
         self._repository = repository

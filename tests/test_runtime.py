@@ -41,9 +41,22 @@ def test_runtime_goal_persistence_and_validation(tmp_path: Path) -> None:
     assert runtime.get_goal() == "Default .env goal"
     assert runtime.set_goal("  Build FastAPI backend  ") == "Build FastAPI backend"
     assert runtime.get_goal() == "Build FastAPI backend"
+    assert runtime.repository.get_state("goal_updated_at") is not None
 
     with pytest.raises(ValueError, match="cannot be empty"):
         runtime.set_goal("   ")
+
+
+def test_runtime_notifies_pause_listeners(tmp_path: Path) -> None:
+    """Verify registered pause listeners are called on pause and resume."""
+    runtime, _, _ = _build_runtime(tmp_path)
+    events: list[bool] = []
+    runtime.add_pause_listener(events.append)
+
+    runtime.pause()
+    runtime.resume()
+
+    assert events == [True, False]
 
 
 def test_runtime_start_pause_resume_stop(tmp_path: Path) -> None:

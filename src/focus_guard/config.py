@@ -39,7 +39,7 @@ class Settings(BaseSettings):
         description="Polling interval in seconds for active window capture.",
     )
     idle_threshold_seconds: int = Field(
-        default=60,
+        default=300,
         ge=0,
         le=3600,
         description="Skip logging when user input is idle for this many seconds (0 disables).",
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
         description="Execution interval in minutes for the Focus Guard worker.",
     )
     lookback_minutes: int = Field(
-        default=15,
+        default=5,
         ge=1,
         le=120,
         description="Activity log lookback window in minutes for distraction checks.",

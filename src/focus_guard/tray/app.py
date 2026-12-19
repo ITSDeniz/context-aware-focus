@@ -45,6 +45,15 @@ class FocusGuardTray:
         self._on_quit = on_quit
         self._browser_opener = browser_opener
         self._icon: Any = None
+        self._stopped = False
+        if hasattr(self._runtime, "add_pause_listener"):
+            self._runtime.add_pause_listener(self.sync_icon_state)
+
+    def sync_icon_state(self, is_paused: bool) -> None:
+        """Refresh the tray icon color and menu when tracking state changes."""
+        if self._icon is not None:
+            self._icon.icon = create_tray_image(is_paused=is_paused)
+            self._icon.update_menu()
 
     def open_dashboard(self) -> None:
         """Open the local web dashboard in the user's default browser."""
@@ -57,10 +66,7 @@ class FocusGuardTray:
             self._runtime.resume()
         else:
             self._runtime.pause()
-
-        if self._icon is not None:
-            self._icon.icon = create_tray_image(is_paused=self._runtime.get_status().is_paused)
-            self._icon.update_menu()
+        self.sync_icon_state(self._runtime.get_status().is_paused)
 
     def trigger_guard(self) -> None:
         """Run a Focus Guard check in a background thread."""
@@ -71,7 +77,10 @@ class FocusGuardTray:
         threading.Thread(target=self._runtime.trigger_autopsy_now, daemon=True).start()
 
     def quit(self) -> None:
-        """Stop the tray icon and invoke the shutdown callback."""
+        """Stop the tray icon and invoke the shutdown callback once."""
+        if self._stopped:
+            return
+        self._stopped = True
         if self._icon is not None:
             self._icon.stop()
         if self._on_quit is not None:
