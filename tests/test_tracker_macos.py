@@ -168,3 +168,28 @@ def test_macos_tracker_blocks_password_manager_without_exe(
     )
 
     assert tracker.capture_once() is None
+
+
+def test_prevent_app_nap_begins_and_ends_activity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify prevent_app_nap acquires and releases an NSProcessInfo activity token."""
+    ended: list[object] = []
+
+    class FakeProcessInfo:
+        def beginActivityWithOptions_reason_(self, options: int, reason: str) -> str:
+            assert options == 0x00FFFFFF
+            assert "FocusGuard" in reason
+            return "activity-token"
+
+        def endActivity_(self, token: object) -> None:
+            ended.append(token)
+
+    mock_appkit = SimpleNamespace(
+        NSActivityUserInitiatedAllowingIdleSystemSleep=0x00FFFFFF,
+        NSProcessInfo=SimpleNamespace(processInfo=lambda: FakeProcessInfo()),
+    )
+    monkeypatch.setattr(macos_tracker, "_AppKit", mock_appkit)
+
+    with macos_tracker.prevent_app_nap():
+        assert ended == []
+
+    assert ended == ["activity-token"]
