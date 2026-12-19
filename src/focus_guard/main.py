@@ -2,6 +2,8 @@
 
 import argparse
 import logging
+import signal
+import sys
 import threading
 from collections.abc import Sequence
 
@@ -12,6 +14,7 @@ from focus_guard.db.repository import SQLiteActivityRepository
 from focus_guard.llm.ollama_client import OllamaClient
 from focus_guard.runtime import FocusGuardRuntime
 from focus_guard.tracker import WindowTracker, create_window_backend
+from focus_guard.tracker.macos import prevent_app_nap
 from focus_guard.tray.app import FocusGuardTray
 from focus_guard.web.api import create_app
 from focus_guard.workers.autopsy_worker import DailyAutopsyWorker
@@ -109,6 +112,52 @@ def _start_web_server(runtime: FocusGuardRuntime) -> tuple[uvicorn.Server, threa
     return server, thread
 
 
+def run_foreground_loop(
+    tray: FocusGuardTray | None,
+    stop_event: threading.Event,
+    platform: str | None = None,
+) -> None:
+    """Run the tray/headless loop using the threading model required by the host OS.
+
+    On macOS (Cocoa/AppKit), the Menu Bar icon must run on the main thread.
+    On Windows, running the Win32 tray loop in a daemon thread lets Ctrl+C
+    wake the main thread cleanly.
+    """
+    if tray is None:
+        while not stop_event.is_set():
+            stop_event.wait(timeout=0.5)
+        return
+
+    target = platform if platform is not None else sys.platform
+    if target == "darwin":
+        prev_sigint = signal.getsignal(signal.SIGINT)
+        prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+        def _handle_signal(_signum: int, _frame: object) -> None:
+            logger.info("Received termination signal; stopping FocusGuard.")
+            tray.quit()
+
+        signal.signal(signal.SIGINT, _handle_signal)
+        signal.signal(signal.SIGTERM, _handle_signal)
+        try:
+            tray.run()
+        finally:
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+        return
+
+    def _run_tray_thread() -> None:
+        try:
+            tray.run()
+        except Exception:
+            logger.exception("System tray failed; initiating shutdown.")
+            stop_event.set()
+
+    threading.Thread(target=_run_tray_thread, daemon=True).start()
+    while not stop_event.is_set():
+        stop_event.wait(timeout=0.5)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Initialize components and run FocusGuard in CLI, headless, or tray mode."""
     args = parse_args(argv)
@@ -137,20 +186,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         server.should_exit = True
         runtime.stop()
 
-    def run_tray(tray_app: FocusGuardTray) -> None:
-        try:
-            tray_app.run()
-        except Exception:
-            logger.exception("System tray failed; initiating shutdown.")
-            stop_event.set()
-
     try:
-        if not args.headless:
-            tray = FocusGuardTray(runtime=runtime, dashboard_url=dashboard_url, on_quit=shutdown)
-            threading.Thread(target=run_tray, args=(tray,), daemon=True).start()
-
-        while not stop_event.is_set():
-            stop_event.wait(timeout=0.5)
+        with prevent_app_nap():
+            if not args.headless:
+                tray = FocusGuardTray(
+                    runtime=runtime,
+                    dashboard_url=dashboard_url,
+                    on_quit=shutdown,
+                )
+            run_foreground_loop(tray=tray, stop_event=stop_event)
     except (KeyboardInterrupt, SystemExit):
         logger.info("Shutting down FocusGuard.")
     finally:

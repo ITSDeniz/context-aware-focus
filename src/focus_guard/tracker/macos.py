@@ -1,6 +1,8 @@
 """macOS foreground window, idle time, and screen-lock tracker backend using PyObjC."""
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -25,6 +27,35 @@ logger = logging.getLogger(__name__)
 
 _LOCKED_APPS = frozenset({"loginwindow", "screensaverengine"})
 _accessibility_hint_logged = False
+_APP_NAP_USER_INITIATED_ALLOWING_IDLE_SLEEP = 0x00FFFFFF
+
+
+@contextmanager
+def prevent_app_nap() -> Iterator[None]:
+    """Disable macOS App Nap timer throttling while still allowing idle system sleep."""
+    if _AppKit is None:
+        yield
+        return
+
+    process_info_cls = getattr(_AppKit, "NSProcessInfo", None)
+    if process_info_cls is None:
+        yield
+        return
+
+    process_info = process_info_cls.processInfo()
+    options = getattr(
+        _AppKit,
+        "NSActivityUserInitiatedAllowingIdleSystemSleep",
+        _APP_NAP_USER_INITIATED_ALLOWING_IDLE_SLEEP,
+    )
+    activity = process_info.beginActivityWithOptions_reason_(
+        options,
+        "FocusGuard periodic active window tracking",
+    )
+    try:
+        yield
+    finally:
+        process_info.endActivity_(activity)
 
 
 def is_screen_locked() -> bool:
