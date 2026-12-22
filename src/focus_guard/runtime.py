@@ -99,6 +99,10 @@ class FocusGuardRuntime:
             logger.info("Updated active focus goal to: %s", cleaned)
             return cleaned
 
+    def reset_goal_to_default(self, updated_at: datetime | None = None) -> str:
+        """Reset the active focus goal back to the configured .env default."""
+        return self.set_goal(self._settings.goal, updated_at=updated_at)
+
     def start(self) -> None:
         """Register jobs and start the background scheduler."""
         with self._lock:

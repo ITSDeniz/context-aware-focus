@@ -173,6 +173,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         runtime.trigger_autopsy_now()
         return 0
 
+    runtime.reset_goal_to_default()
     runtime.start()
     server, _ = _start_web_server(runtime)
     dashboard_url = f"http://{settings.web_host}:{settings.web_port}"

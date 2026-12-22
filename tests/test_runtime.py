@@ -43,6 +43,9 @@ def test_runtime_goal_persistence_and_validation(tmp_path: Path) -> None:
     assert runtime.get_goal() == "Build FastAPI backend"
     assert runtime.repository.get_state("goal_updated_at") is not None
 
+    assert runtime.reset_goal_to_default() == "Default .env goal"
+    assert runtime.get_goal() == "Default .env goal"
+
     with pytest.raises(ValueError, match="cannot be empty"):
         runtime.set_goal("   ")
 
