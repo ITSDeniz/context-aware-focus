@@ -20,6 +20,14 @@ def test_extract_goal_keywords_drops_filler_words() -> None:
     """Verify filler verbs and short tokens are removed from goals."""
     assert extract_goal_keywords("i wanna hang out in discord") == frozenset({"discord"})
     assert extract_goal_keywords("watching youtube while eating") == frozenset({"youtube"})
+    assert extract_goal_keywords("i wanna focus on freecodecamp") == frozenset({"freecodecamp"})
+
+
+def test_match_goal_does_not_false_match_generic_focus_word() -> None:
+    """Verify 'focus' in a goal does not match a 'context-aware-focus' window title."""
+    logs = [_log("Antigravity IDE.exe", "context-aware-focus - Antigravity IDE", 60)]
+    match = match_goal("i wanna focus on freecodecamp", logs)
+    assert match.ratio == 0.0
 
 
 def test_match_goal_computes_ratio_and_ignores_dashboard() -> None:

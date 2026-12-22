@@ -1,71 +1,93 @@
 # FocusGuard
 
-**FocusGuard** is a local-first, privacy-preserving productivity and distraction-monitoring system for Windows. It captures your active foreground window in SQLite, detects context-aware distractions every 5 minutes using a lightweight local LLM via Ollama, surfaces live analytics in a local Web Dashboard + Windows System Tray, and generates an analytical Markdown autopsy report every night at 22:00.
+**FocusGuard** is a local-first, privacy-preserving productivity and distraction-monitoring system for **Windows and macOS**. It captures your active foreground window in SQLite, detects context-aware distractions every 5 minutes using deterministic goal matching plus a local LLM via Ollama, surfaces live analytics in an offline Web Dashboard + System Tray / macOS Menu Bar, and generates an analytical Markdown autopsy report every night at 22:00.
 
 ## Key Features
 
-- **100% Local & Privacy-Preserving:** Activity logs and verdict history stay on your machine in SQLite; LLM inference runs locally via Ollama; sensitive apps can be excluded via `FOCUS_GUARD_IGNORED_PROCESSES`; old raw logs are automatically pruned.
-- **Idle-Aware Window Tracking:** Uses `pywin32`, `psutil`, and Windows `GetLastInputInfo` to capture active process/window titles every 15 seconds while automatically skipping AFK/idle periods.
-- **Context-Aware Distraction Alerts:** Evaluates the last 15 minutes against your live focus goal every 5 minutes and triggers native Windows Toast notifications (`winotify`) when distracted.
-- **Windows System Tray & Offline Web Dashboard:** Manage your active goal, pause/resume tracking, trigger checks on demand, inspect today's app breakdown, and browse past reports from `http://127.0.0.1:8765` or the taskbar tray icon.
+- **100% Local & Privacy-Preserving:** Activity logs and verdict history stay on your machine in SQLite (WAL mode); LLM inference runs locally via Ollama; sensitive apps can be excluded via `FOCUS_GUARD_IGNORED_PROCESSES` (automatically matching both Windows `.exe` and macOS app names); old raw logs are automatically pruned.
+- **Cross-Platform Idle & Lock-Aware Tracking:**
+  - **Windows:** `pywin32`, `psutil`, and `GetLastInputInfo` for active window and idle detection.
+  - **macOS:** Native PyObjC (`NSWorkspace`, `AXUIElement` + `Quartz` fallback, `CGEventSourceSecondsSinceLastEventType`), screen-lock skipping (`loginwindow` / locked session), and `NSProcessInfo` App Nap prevention so background timers never drift.
+- **Context-Aware Distraction Alerts:** Combines a fast deterministic goal-keyword pre-check (`goal_matcher.py`) with local Ollama evaluation, clamping lookback windows on live goal changes and sending native **Windows Toast** (`winotify`) or **macOS Notification Center** (`osascript`) alerts when distracted.
+- **System Tray / macOS Menu Bar & Offline Web Dashboard:** Manage your active goal, pause/resume tracking, trigger checks on demand, inspect today's app breakdown, and browse past reports from `http://127.0.0.1:8765` or the taskbar / menu bar icon.
 - **Nightly Daily Autopsy Reports:** Aggregates daily logs using local timezone boundaries via SQL (per-app time, longest uninterrupted focus block, context-switching count) and generates `reports/YYYY-MM-DD.md` (+ optional Telegram delivery).
-- **Clean Architecture & CI:** Built with a `src/` layout, Repository pattern, Pydantic v2 validation, `ruff`, and mocked `pytest` suites with coverage reporting on Linux CI.
+- **Clean Architecture & Multi-OS CI:** Built with a `src/` layout, Repository + Platform Adapter patterns, Pydantic v2 validation, `ruff`, and mocked `pytest` suites running on **Ubuntu, macOS, and Windows** in GitHub Actions.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    W["Windows Foreground + Idle API"] -->|"Every 15s (Active & Allowed)"| T["WindowTracker"]
-    T -->|"Persist Snapshot"| DB[("SQLite (ActivityRepository)")]
+    W["OS Foreground + Idle API (Win32 / PyObjC)"] -->|"Every 15s (Active & Allowed)"| T["WindowTracker"]
+    T -->|"Persist Snapshot"| DB[("SQLite WAL (ActivityRepository)")]
 
     RT["FocusGuardRuntime (BackgroundScheduler)"] -->|"Every 5 min"| GW["FocusGuardWorker"]
-    DB -->|"Last 15m Logs + Live Goal"| GW
-    GW -->|"JSON Mode (qwen2.5:3b)"| OL["Local Ollama API"]
+    DB -->|"Recent Logs + Live Goal"| GW
+    GW -->|"Fast Keyword Check"| GM["GoalMatcher"]
+    GW -->|"Ambiguous Cases (JSON Mode)"| OL["Local Ollama API"]
     OL -->|"DistractionVerdict"| GW
     GW -->|"Save Verdict"| DB
-    GW -->|"If Distracted"| TN["Windows Toast (winotify)"]
+    GW -->|"If Distracted"| TN["Native Alert (winotify / osascript)"]
 
     RT -->|"Daily at 22:00"| AW["DailyAutopsyWorker"]
     DB -->|"Local-TZ SQL Aggregations"| AW
-    AW -->|"Summary Prompt (qwen2.5:7b)"| OL
+    AW -->|"Summary Prompt"| OL
     OL -->|"Markdown Report"| AW
     AW -->|"Save File"| MD["reports/YYYY-MM-DD.md"]
     AW -->|"Optional Webhook"| TG["Telegram Bot API"]
 
     UI["Web Dashboard (127.0.0.1:8765)"] <-->|"FastAPI REST"| RT
-    TRAY["Windows System Tray (pystray)"] <-->|"Controls & Open UI"| RT
+    TRAY["System Tray / macOS Menu Bar (pystray)"] <-->|"Controls & Open UI"| RT
 ```
 
 ## Prerequisites
 
-1. **Windows 10/11** (for active window capture, idle detection, Toast notifications, and System Tray; unit tests run on both Windows and Linux).
+1. **Windows 10/11** or **macOS 12+** (unit tests also run cleanly on Linux).
 2. **Python 3.11+**
 3. **Ollama** installed and running locally (`http://localhost:11434`). Pull the default models:
-   ```powershell
+   ```bash
    ollama pull qwen2.5:3b
    ollama pull qwen2.5:7b
    ```
 
 ## Installation
 
+### Windows (PowerShell)
 ```powershell
 git clone https://github.com/ITSDeniz/context-aware-focus.git
 cd context-aware-focus
 
 python -m venv .venv
 .venv\Scripts\activate
-
 pip install -e ".[dev]"
 ```
 
-*(If you use `uv`: `uv venv .venv && uv pip install -e ".[dev]"`.)*
+### macOS (zsh / bash)
+```bash
+git clone https://github.com/ITSDeniz/context-aware-focus.git
+cd context-aware-focus
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+*(Installing on macOS automatically pulls the native PyObjC frameworks via `sys_platform == 'darwin'` markers.)*
+
+## macOS Permissions Setup
+
+FocusGuard captures active app names (`Discord`, `Google Chrome`, `Code`) on macOS out of the box with no extra permissions. To also capture **window titles** (recommended for accurate browser/editor tracking):
+
+1. Open **System Settings → Privacy & Security → Accessibility**.
+2. Click **`+`** and enable your terminal app (e.g., **Terminal**, **iTerm2**, or **VS Code**).
+3. Restart `focus-guard`.
+4. *(Optional)* If macOS prompts to allow notifications from **Script Editor** or your terminal the first time an alert fires, click **Allow**.
 
 ## Configuration
 
 Copy `.env.example` to `.env` and customize your defaults:
 
-```powershell
-copy .env.example .env
+```bash
+# Windows: copy .env.example .env
+# macOS:   cp .env.example .env
 ```
 
 | Variable | Default | Description |
@@ -75,7 +97,7 @@ copy .env.example .env
 | `FOCUS_GUARD_REPORTS_DIR` | `reports` | Output directory for daily Markdown reports |
 | `FOCUS_GUARD_TRACKER_INTERVAL_SECONDS` | `15` | Active window polling interval (seconds) |
 | `FOCUS_GUARD_IDLE_THRESHOLD_SECONDS` | `300` | Skip logging after this many idle seconds (`0` disables) |
-| `FOCUS_GUARD_IGNORED_PROCESSES` | `["1password.exe", "bitwarden.exe", "keepassxc.exe"]` | Process names excluded for privacy |
+| `FOCUS_GUARD_IGNORED_PROCESSES` | `["1password.exe", "bitwarden.exe", "keepassxc.exe"]` | Process names excluded for privacy (matches with or without `.exe`) |
 | `FOCUS_GUARD_RETENTION_DAYS` | `30` | Days to keep raw activity logs in SQLite |
 | `FOCUS_GUARD_GUARD_INTERVAL_MINUTES` | `5` | Distraction check interval (minutes) |
 | `FOCUS_GUARD_LOOKBACK_MINUTES` | `5` | Activity window sent to the guard model (minutes) |
@@ -95,15 +117,15 @@ copy .env.example .env
 
 Make sure Ollama is running (`ollama serve`), then launch FocusGuard:
 
-```powershell
-# Start Background Runtime + Local Web Dashboard (http://127.0.0.1:8765) + Windows System Tray
+```bash
+# Start Background Runtime + Local Web Dashboard (http://127.0.0.1:8765) + System Tray / Menu Bar
 focus-guard
 ```
 
 Other CLI modes:
 
-```powershell
-# Run Background Runtime + Web Dashboard without the System Tray icon
+```bash
+# Run Background Runtime + Web Dashboard without the Tray / Menu Bar icon
 focus-guard --headless
 
 # Run a single Focus Guard check and exit
@@ -115,7 +137,7 @@ focus-guard --once-autopsy
 
 ## Development & Testing
 
-```powershell
+```bash
 ruff check .
 ruff format --check .
 pytest --cov=focus_guard --cov-report=term-missing
@@ -131,13 +153,18 @@ focus-guard/
 ├── src/focus_guard/
 │   ├── config.py
 │   ├── main.py
+│   ├── notifications.py
 │   ├── runtime.py
 │   ├── db/
 │   │   ├── models.py
 │   │   └── repository.py
 │   ├── tracker/
+│   │   ├── __init__.py
+│   │   ├── base.py
+│   │   ├── macos.py
 │   │   └── windows.py
 │   ├── llm/
+│   │   ├── goal_matcher.py
 │   │   └── ollama_client.py
 │   ├── tray/
 │   │   └── app.py
